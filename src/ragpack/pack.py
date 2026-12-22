@@ -243,6 +243,8 @@ def scan(repo: Path, profile: str = "standard", out: Path | None = None, on_stag
                     for f in findings if f["path"] in listed]
         # Tool errors often quote absolute paths; packs must never carry them.
         skipped = [{**s, "reason": scrub_paths(s["reason"], repo)} for s in skipped]
+    if on_stage:  # redaction always runs, whatever the budget: packs must never carry secrets
+        on_stage("redact", "running", budget.used)
     redactions, builtin = _redact_files(repo, files, [f for f in findings if f["type"] == "secret"])
     findings = security.number(findings + builtin)
 

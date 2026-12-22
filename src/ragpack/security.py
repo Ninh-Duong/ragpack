@@ -19,9 +19,11 @@ def tool_path(name: str) -> str | None:
     return shutil.which(name)
 
 
-def _run(cmd: list[str], timeout: float, env: dict | None = None) -> object:
+def _run(cmd: list[str], timeout: float, env: dict | None = None, empty_exit: tuple = ()) -> object:
     r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
                        timeout=max(timeout, 1), env={**os.environ, **(env or {})})
+    if r.returncode in empty_exit and not (r.stdout or "").strip():
+        return None
     try:
         return json.loads(r.stdout)
     except json.JSONDecodeError:
@@ -54,7 +56,7 @@ def _osv_severity(vuln: dict) -> str:
 def run_osv(exe: str, repo: Path, timeout: float) -> list[dict]:
     env = {"OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY": str(assets_dir() / "osv-db")}
     data = _run([exe, "scan", "source", "-r", str(repo), "--format", "json",
-                 "--offline-vulnerabilities"], timeout, env) or {}
+                 "--offline-vulnerabilities"], timeout, env, empty_exit=(128,)) or {}  # 128: no package sources
     out = []
     for result in data.get("results", []):
         path = _rel(repo, (result.get("source") or {}).get("path", ""))

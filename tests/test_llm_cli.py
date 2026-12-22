@@ -27,7 +27,8 @@ def test_generate_writes_docs_with_retry(sample_repo, monkeypatch):
 def test_cli_scan_json_and_errors(sample_repo, tmp_path, capsys):
     assert cli.main(["scan", str(sample_repo), "--profile", "quick", "--json", "--progress"]) == 0
     lines = capsys.readouterr().out.strip().splitlines()
-    assert json.loads(lines[0])["stage"] == "list"
+    stages = [json.loads(line)["stage"] for line in lines[:-1]]
+    assert stages == ["list", "security", "redact", "codemap", "index", "done"]
     assert cli.main(["scan", str(tmp_path), "--json"]) == 1
     assert "error" in json.loads(capsys.readouterr().out)
     assert cli.main(["query", str(tmp_path / "none"), "x"]) == 1

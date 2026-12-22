@@ -4,7 +4,7 @@ import { run, stream, Stream } from "../sidecar";
 import { announce, errorBox, esc, icon, severityBadge } from "../ui";
 
 interface Profile { max_files: number; max_bytes: number; checks: string[]; budget_seconds: number }
-const STAGES: Record<string, string> = { list: "List files", security: "Security checks", codemap: "Code map",
+const STAGES: Record<string, string> = { list: "List files", security: "Security checks", redact: "Redact secrets", codemap: "Code map",
   index: "Search index", done: "Done" };
 
 function profileCards(profiles: Record<string, Profile>): string {

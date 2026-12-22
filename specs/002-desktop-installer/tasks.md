@@ -31,7 +31,7 @@
 
 **Independent Test**: quickstart scenario 3.
 
-- [X] T009 [US2] Add `--progress` to `ragpack scan` in `src/ragpack/cli.py`: emit one JSON line per stage `{"stage","status","elapsed"}` before the summary (stages: list, redact, security, codemap, index)
+- [X] T009 [US2] Add `--progress` to `ragpack scan` in `src/ragpack/cli.py`: emit one JSON line per stage `{"stage","status","elapsed"}` before the summary (stages: list, security, redact, codemap, index, done; redact always runs)
 - [X] T010 [US2] Implement `src/ragpack/registry.py`: `repos.json` add/update on scan (`path`, `name`, `pack`, `profile`, `last_scan`, `revision`), `list_repos()` with computed `status` "missing" | "changed" | "up-to-date", `remove(path, delete_pack=False)`; CLI `repos`, `repos remove` in `src/ragpack/cli.py`
 - [X] T011 [US2] Implement `app/src/screens/scan.ts`: folder picker, profile radio cards from `ragpack profiles --json`, start/cancel, stage list with elapsed time, summary card, errors under the folder field with `role="alert"`
 - [X] T012 [P] [US2] Tests `tests/test_registry.py` (statuses, remove with and without pack) and progress lines in `tests/test_cli.py`

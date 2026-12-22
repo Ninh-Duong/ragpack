@@ -38,6 +38,16 @@ def test_failed_tool_is_skipped(sample_repo, monkeypatch):
     assert findings == [] and skipped[0]["reason"].startswith("failed")
 
 
+def test_osv_without_package_sources_is_not_skipped(sample_repo, monkeypatch):
+    monkeypatch.setattr(security, "tool_path", lambda name: name)
+
+    class NoSources:
+        stdout, stderr, returncode = "", "No package sources found", 128
+    monkeypatch.setattr(subprocess, "run", lambda cmd, **kw: NoSources())
+    findings, skipped = security.scan(sample_repo, ["osv-scanner"], 10)
+    assert findings == [] and skipped == []
+
+
 def test_render_security_lists_skipped():
     findings = security.number([{"tool": "builtin", "type": "secret", "severity": "high", "path": "a.py",
                                  "line": 3, "rule": "aws-access-key", "message": "Possible secret", "fix": "Rotate."}])
