@@ -1,0 +1,19 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Run only the bundled ragpack sidecar and open a folder picker.",
+  "windows": ["main"],
+  "permissions": [
+    "core:default",
+    "dialog:allow-open",
+    {
+      "identifier": "shell:allow-execute",
+      "allow": [{ "name": "ragpack", "cmd": "$RESOURCE/ragpack/ragpack.exe", "args": true }]
+    },
+    {
+      "identifier": "shell:allow-spawn",
+      "allow": [{ "name": "ragpack", "cmd": "$RESOURCE/ragpack/ragpack.exe", "args": true }]
+    },
+    "shell:allow-kill"
+  ]
+}

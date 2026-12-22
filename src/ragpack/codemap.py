@@ -1,0 +1,163 @@
+"""Code map: languages, roles, entry points, symbols and modules; annotated folder tree."""
+
+import re
+import threading
+from collections import defaultdict
+from pathlib import Path
+
+from ragpack.paths import assets_dir
+
+ENTRY_NAMES = {"main.py", "__main__.py", "cli.py", "app.py", "manage.py", "main.go", "main.rs",
+               "index.js", "index.ts", "main.ts", "server.js", "program.cs", "main.java"}
+CONFIG_NAMES = {"pyproject.toml", "setup.py", "setup.cfg", "package.json", "tsconfig.json",
+                "cargo.toml", "go.mod", "pom.xml", "build.gradle", "makefile", "dockerfile",
+                "docker-compose.yml", "requirements.txt", ".gitignore", ".editorconfig"}
+DOC_EXT = {".md", ".rst", ".txt", ".adoc"}
+
+
+_local = threading.local()
+
+
+def _pack():
+    """One parser pack per thread: the native Pack must be used and dropped on the thread that made it
+    (the MCP server runs tools on worker threads)."""
+    if not hasattr(_local, "pack"):
+        import tree_sitter_language_pack as tslp
+        parsers = assets_dir() / "parsers"
+        config = tslp.PackConfig(cache_dir=str(parsers)) if parsers.is_dir() else None
+        pack = tslp.pack_with_config(config)
+        _local.pack = (pack, set(pack.downloaded_languages()))
+    return _local.pack
+
+
+def detect_language(path: str) -> str | None:
+    import tree_sitter_language_pack as tslp
+    try:
+        return tslp.detect_language_from_path(path)
+    except Exception:
+        return None
+
+
+def role(path: str) -> str:
+    low = path.lower()
+    name = low.rsplit("/", 1)[-1]
+    if "/test" in f"/{low}" or name.startswith("test_") or ".test." in name or ".spec." in name:
+        return "test"
+    if name in CONFIG_NAMES or name.endswith((".toml", ".yaml", ".yml", ".ini", ".cfg")):
+        return "config"
+    if Path(name).suffix in DOC_EXT or low.startswith("docs/"):
+        return "docs"
+    if name in {"makefile", "dockerfile"} or low.startswith((".github/", "scripts/")):
+        return "build"
+    return "source" if detect_language(path) else "other"
+
+
+def _flatten(items, out, parent=None):
+    for it in items:
+        kind = str(it.kind).lower()
+        if parent and kind == "function":
+            kind = "method"
+        out.append({"name": it.name or "", "kind": kind,
+                    "line_start": it.span.start_line + 1, "line_end": it.span.end_line + 1})
+        _flatten(it.children, out, it.name)
+
+
+def symbols(text: str, language: str | None) -> list[dict]:
+    """Classes, functions and methods; empty when no parser is installed for the language."""
+    pack, installed = _pack()
+    if not language or language not in installed:
+        return []
+    # ponytail: the custom-cache Pack is the native object and needs the native config class;
+    # revisit if tree-sitter-language-pack exposes a public converter.
+    from tree_sitter_language_pack import _native
+    try:
+        result = pack.process(text, _native.ProcessConfig(language=language))
+    except Exception:
+        return []
+    out: list[dict] = []
+    _flatten(result.structure, out)
+    return [s for s in out if s["name"]]
+
+
+def first_comment(text: str) -> str:
+    """First docstring or leading comment line, as a one-line summary of the file."""
+    m = re.search(r'^\s*(?:"""|\'\'\'|/\*\*?|#+|//+|--)\s*(.+)', text[:2000], re.M)
+    return m.group(1).strip().strip('"\'*/ ')[:200] if m else ""
+
+
+def file_entry(repo: Path, path: str) -> dict:
+    text = (repo / path).read_text(encoding="utf-8", errors="replace")
+    lang = detect_language(path)
+    name = path.rsplit("/", 1)[-1].lower()
+    return {"path": path, "language": lang, "summary": first_comment(text),
+            "lines": text.count("\n") + (not text.endswith("\n") and bool(text)),
+            "role": role(path), "entry_point": name in ENTRY_NAMES or "__name__ == '__main__'" in text
+            or '__name__ == "__main__"' in text, "symbols": symbols(text, lang)}
+
+
+def module_of(path: str) -> str:
+    parts = path.split("/")
+    if len(parts) == 1:
+        return "(root)"
+    if parts[0] in {"src", "lib", "packages", "apps"} and len(parts) > 2:
+        return f"{parts[0]}/{parts[1]}"
+    return parts[0]
+
+
+def _dir_stats(entries: list[dict]) -> dict:
+    stats: dict[str, dict] = defaultdict(lambda: {"files": 0, "lines": 0, "languages": set(), "roles": set()})
+    for e in entries:
+        parts = e["path"].split("/")[:-1]
+        for i in range(len(parts) + 1):
+            s = stats["/".join(parts[:i])]
+            s["files"] += 1
+            s["lines"] += e["lines"]
+            s["roles"].add(e["role"])
+            if e["language"]:
+                s["languages"].add(e["language"])
+    return stats
+
+
+def _marks(e: dict) -> str:
+    marks = [m for m, on in (("entry point", e["entry_point"]), (e["role"], e["role"] != "source")) if on]
+    return f" ({', '.join(marks)})" if marks else ""
+
+
+def render_tree(codemap: dict) -> str:
+    """Annotated folder tree in Markdown, with a Mermaid graph of modules."""
+    entries = codemap["files"]
+    stats = _dir_stats(entries)
+    lines = ["## Folder tree", ""]
+    seen: set[str] = set()
+    for e in sorted(entries, key=lambda e: e["path"]):
+        parts = e["path"].split("/")
+        for depth in range(1, len(parts)):
+            d = "/".join(parts[:depth])
+            if d not in seen:
+                seen.add(d)
+                s = stats[d]
+                langs = ", ".join(sorted(s["languages"])) or "no code"
+                lines.append(f"{'  ' * (depth - 1)}- **{parts[depth - 1]}/**: {s['files']} files, "
+                             f"{s['lines']} lines; {langs}; roles: {', '.join(sorted(s['roles']))}")
+        lines.append(f"{'  ' * (len(parts) - 1)}- `{parts[-1]}`: {e['lines']} lines{_marks(e)} [{e['path']}]")
+    lines += ["", "## Modules", "", "```mermaid", "graph TD", '  repo["repository"]']
+    for i, m in enumerate(codemap["modules"]):
+        lines.append(f'  repo --> m{i}["{m["name"]}<br/>{m["files"]} files, {m["lines"]} lines"]')
+    lines += ["```", ""]
+    return "\n".join(lines)
+
+
+def build_codemap(repo: Path, files: list[str]) -> dict:
+    entries = [file_entry(repo, f) for f in files]
+    groups = defaultdict(list)
+    for e in entries:
+        groups[module_of(e["path"])].append(e)
+    modules = [{
+        "name": name, "path": name if name != "(root)" else "",
+        "files": len(es), "lines": sum(e["lines"] for e in es),
+        "languages": sorted({e["language"] for e in es if e["language"]}),
+        "entry_points": [e["path"] for e in es if e["entry_point"]],
+        "has_tests": any(e["role"] == "test" for e in es),
+    } for name, es in groups.items()]
+    modules.sort(key=lambda m: -m["lines"])
+    return {"modules": modules, "files": entries}

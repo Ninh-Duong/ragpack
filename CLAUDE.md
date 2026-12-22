@@ -12,10 +12,9 @@ ragpack scans a target repository and produces a standardized **RAG Pack**: a kn
 
 ## Current state
 
-- The repository holds only Spec Kit setup and the first spec. There is no code yet.
-- First feature: [specs/001-ragpack-core/spec.md](specs/001-ragpack-core/spec.md), in Draft. It records the original idea, the prior art, the benchmarks and the open questions.
-- Next step: `/speckit-clarify` on that spec. Resolve its `[NEEDS CLARIFICATION]` markers with the user, then run `/speckit-plan`.
-
+- Feature 001 (core) is implemented in `src/ragpack/` with tests in `tests/`: scan → RAG Pack, MCP server, CLI, security, retrieval, self-evaluation, write-back. Docs in `docs/`. Spec, plan and tasks: [specs/001-ragpack-core/](specs/001-ragpack-core/).
+- Feature 002 (desktop app + Windows installer, Tauri + Python sidecar) is specified and planned in [specs/002-desktop-installer/](specs/002-desktop-installer/); its Python sidecar commands come first, the Tauri shell needs a machine with Rust.
+- Run `uv run pytest` before and after changes. Build-time assets (scanners, model, parsers) come from `scripts/fetch_assets.py` into the git-ignored `assets/`.
 ## Background
 
 The idea came from work on batonworks, a sibling project: an MCP hub with source, Jira, logs, PR and SQL children, and a shared knowledge base. ragpack is deliberately standalone. Later, batonworks may read ragpack output through its knowledge-base tools, but ragpack must not depend on batonworks.

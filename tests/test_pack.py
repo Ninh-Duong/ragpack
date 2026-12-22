@@ -1,0 +1,101 @@
+import json
+
+import pytest
+
+from conftest import FAKE_AWS_KEY
+from ragpack import codemap, pack as pk
+from ragpack.paths import pack_dir_for
+
+
+def _all_text(pack):
+    return "".join(p.read_text(encoding="utf-8", errors="ignore") for p in pack.rglob("*") if p.is_file())
+
+
+def test_scan_writes_pack(sample_repo):
+    s = pk.scan(sample_repo, "quick")
+    pack = pack_dir_for(sample_repo)
+    for name in ("manifest.json", "codemap.json", "findings.json", "docs/tree.md", "docs/security.md",
+                 "chunks.jsonl", "llms.txt", "llms-full.txt"):
+        assert (pack / name).is_file(), name
+    pending = {p["doc_id"] for p in s["pending"]}
+    assert {"overview", "architecture", "usage", "ops"} <= pending
+    assert any(p.startswith("modules/") for p in pending)
+    assert {"check": "gitleaks", "reason": "tool not installed"} in s["skipped_checks"]
+    man = pk.load_manifest(pack)
+    assert man["repo"] == {"name": "demo", "path_hash": man["repo"]["path_hash"]}
+    assert str(sample_repo) not in json.dumps(man)
+
+
+def test_no_secret_value_anywhere(sample_repo):
+    pk.scan(sample_repo, "quick")
+    pack = pack_dir_for(sample_repo)
+    assert FAKE_AWS_KEY not in _all_text(pack)
+    assert "[REDACTED:aws-access-key]" in pk.read_file(pack, "config.py")
+    findings = pk.load_json(pack, "findings.json")
+    assert any(f["path"] == "config.py" and f["line"] == 2 and f["type"] == "secret" for f in findings)
+
+
+def test_non_git_folder_refused(tmp_path):
+    with pytest.raises(ValueError):
+        pk.scan(tmp_path, "quick")
+
+
+def test_write_doc_checks_citations(sample_repo):
+    pk.scan(sample_repo, "quick")
+    pack = pack_dir_for(sample_repo)
+    bad = pk.write_doc(pack, "ops", "Run", "Run it [Makefile:1-999].")
+    assert not bad["ok"] and "outside" in bad["citation_errors"][0]
+    missing = pk.write_doc(pack, "ops", "Run", "See [nope/file.py].")
+    assert not missing["ok"]
+    ok = pk.write_doc(pack, "ops", "Run", "## Run\n\nUse make run [Makefile:6-7].\n\n- Deploy anywhere.")
+    assert ok["ok"] and ok["inferred_items"] == 1
+    meta, body = pk.read_document(pack / "docs" / "ops.md")
+    assert meta["status"] == "written" and meta["inferred"] and "*(inferred)* Deploy" in body
+    assert meta["citations"] == ["Makefile:6-7"]
+
+
+def test_rescan_marks_stale(sample_repo):
+    pk.scan(sample_repo, "quick")
+    pack = pack_dir_for(sample_repo)
+    pk.write_doc(pack, "ops", "Run", "Use make run [Makefile:6-7].")
+    pk.write_doc(pack, "usage", "Use", "Call helper [src/app/util.py:1-2].")
+    (sample_repo / "Makefile").write_text("run:\n\tpython app.py\n", encoding="utf-8")
+    pk.scan(sample_repo, "quick")
+    status = {d["id"]: d["status"] for d in pk.load_manifest(pack)["documents"]}
+    assert status["ops"] == "stale" and status["usage"] == "written"
+
+
+def test_read_file_rejects_unscanned(sample_repo):
+    pk.scan(sample_repo, "quick")
+    with pytest.raises(ValueError):
+        pk.read_file(pack_dir_for(sample_repo), ".env")
+
+
+def test_codemap_roles_and_tree(sample_repo):
+    files = ["src/app/main.py", "tests/test_main.py", "Makefile", "README.md"]
+    cmap = codemap.build_codemap(sample_repo, files)
+    by = {f["path"]: f for f in cmap["files"]}
+    assert by["src/app/main.py"]["entry_point"] and by["tests/test_main.py"]["role"] == "test"
+    assert by["Makefile"]["role"] == "config" and by["README.md"]["role"] == "docs"
+    tree = codemap.render_tree(cmap)
+    assert "**src/**" in tree and "[src/app/main.py]" in tree and "```mermaid" in tree
+
+
+def test_codemap_symbols_on_worker_threads(sample_repo):
+    """MCP tools run on worker threads; symbols must still be found there."""
+    from concurrent.futures import ThreadPoolExecutor
+    if "python" not in codemap._pack()[1]:
+        pytest.skip("python parser not installed")
+    text = (sample_repo / "src/app/main.py").read_text()
+    with ThreadPoolExecutor(3) as ex:
+        results = list(ex.map(lambda _: codemap.symbols(text, "python"), range(6)))
+    assert all(any(s["name"] == "Converter" for s in r) for r in results)
+
+
+def test_codemap_symbols_when_parser_installed(sample_repo):
+    pack, installed = codemap._pack()
+    if "python" not in installed:
+        pytest.skip("python parser not installed")
+    syms = codemap.symbols((sample_repo / "src/app/main.py").read_text(), "python")
+    kinds = {(s["kind"], s["name"]) for s in syms}
+    assert ("class", "Converter") in kinds and ("method", "convert") in kinds and ("function", "main") in kinds

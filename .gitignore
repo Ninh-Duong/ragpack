@@ -1,0 +1,38 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+*.egg-info/
+.pytest_cache/
+
+# Build-time data: scanners, vulnerability databases, embedding model, parsers (scripts/fetch_assets.py)
+assets/
+
+# Build output: PyInstaller sidecar, frontend bundle, Tauri
+dist/
+build/
+node_modules/
+app/src-tauri/target/
+app/src-tauri/gen/
+
+# ragpack data if RAGPACK_HOME is pointed inside the repository: packs, repos.json, settings.json
+/.ragpack/
+/packs/
+/repos.json
+/settings.json
+
+# ragpack outputs
+*.patch
+*.ragpack-backup
+
+# Secrets and local settings
+.env
+.env.*
+*.pem
+*.key
+.claude/settings.local.json
+
+# OS and editors
+.DS_Store
+Thumbs.db
+*.log

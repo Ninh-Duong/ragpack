@@ -1,0 +1,44 @@
+# Architecture
+
+ragpack turns a local git repository into a RAG Pack. Deterministic work runs inside ragpack; prose documents are written by a model: by default the AI agent connected through MCP, optionally ragpack's own configured model.
+
+```mermaid
+flowchart TD
+  R[Local git repository] --> L[ingest: git ls-files, skip ignored, secret and binary files, profile limits]
+  L --> S[security: gitleaks, OSV-scanner, Semgrep]
+  S --> X[redact: scanner lines + built-in patterns]
+  X --> C[codemap: tree-sitter symbols, roles, entry points, modules]
+  C --> F[fixed docs: tree.md, security.md]
+  F --> I[index: chunks, BM25, embeddings, llms.txt]
+  I --> P[(RAG Pack)]
+  P --> A{who writes the prose docs?}
+  A -->|default| M[agent via MCP: read_file, write_doc]
+  A -->|optional| O[ragpack generate: Claude or Ollama]
+  M --> V[citation check, inferred labels]
+  O --> V
+  V --> P
+  P --> Q[query: MCP or CLI]
+  P --> E[self-evaluation]
+  P --> W[write-back .patch]
+```
+
+## Modules
+
+| Module | Role |
+|---|---|
+| `ingest.py` | file listing, exclusions, revision, hashes |
+| `redact.py` | line-level secret redaction |
+| `security.py` | runs scanners, normalizes findings, renders `security.md` |
+| `codemap.py` | languages, roles, symbols, modules, annotated folder tree |
+| `pack.py` | pack format, citation check, `write_doc`, scan pipeline, `read_file` |
+| `index.py` | chunks, embeddings, hybrid search, `llms.txt` |
+| `evaluate.py` | `eval_check`, `eval_record` |
+| `writeback.py` | patch builder |
+| `llm.py` | optional own model (Claude SDK, Ollama HTTP) |
+| `cli.py`, `mcp_server.py` | the two entry points |
+
+## Principles in code
+
+- Nothing reaches a model or an agent without passing through `redact_text`.
+- Nothing is downloaded at run time: scanners, parsers and the embedding model come from `assets/` (see [development.md](development.md)).
+- The manifest never stores the absolute repository path; `repo_path.json` (local only, never written back) maps a pack to its repository.
