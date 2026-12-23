@@ -42,3 +42,140 @@ def test_cli_query_and_profiles(sample_repo, capsys, python_parser):
     assert json.loads(capsys.readouterr().out)[0]["chunk_id"] == "file:src/app/main.py"
     assert cli.main(["profiles", "--json"]) == 0
     assert "quick" in json.loads(capsys.readouterr().out)
+
+
+class _Block:
+    type = "text"
+
+    def __init__(self, text):
+        self.text = text
+
+
+class _Message:
+    def __init__(self, stop_reason, text):
+        self.stop_reason = stop_reason
+        self.content = [_Block(text)]
+
+
+class _Stream:
+    def __init__(self, message):
+        self.message = message
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def get_final_message(self):
+        return self.message
+
+
+def _fake_anthropic(monkeypatch, reply):
+    """Install a fake `anthropic` module; reply(kwargs) -> (stop_reason, text)."""
+    import sys
+    import types
+
+    calls = []
+
+    class Messages:
+        def stream(self, **kwargs):
+            calls.append(kwargs)
+            return _Stream(_Message(*reply(kwargs)))
+
+        def create(self, **kwargs):
+            raise AssertionError("non-streaming create must not be used")
+
+    class Client:
+        def __init__(self, api_key=None):
+            self.beta = types.SimpleNamespace(messages=Messages())
+
+    monkeypatch.setitem(sys.modules, "anthropic", types.SimpleNamespace(Anthropic=Client))
+    return calls
+
+
+def test_claude_streams_with_same_parameters(monkeypatch):
+    calls = _fake_anthropic(monkeypatch, lambda kw: ("end_turn", "hello"))
+    assert llm._claude("the prompt", "claude-opus-5-5", "test-key") == "hello"
+    kw = calls[0]
+    assert kw["model"] == "claude-opus-5-5" and kw["max_tokens"] == 16000
+    assert kw["betas"] == ["server-side-fallback-2026-07-01"] and kw["fallbacks"] == "default"
+    assert kw["output_config"] == {"effort": "high"}
+    assert kw["messages"] == [{"role": "user", "content": "the prompt"}]
+
+
+def test_claude_stop_reasons_raise(monkeypatch):
+    import pytest
+
+    _fake_anthropic(monkeypatch, lambda kw: ("max_tokens", "cut off"))
+    with pytest.raises(RuntimeError, match="output token limit"):
+        llm._claude("p", "m", "test-key")
+    _fake_anthropic(monkeypatch, lambda kw: ("refusal", ""))
+    with pytest.raises(RuntimeError, match="declined"):
+        llm._claude("p", "m", "test-key")
+
+
+def _generate_with_stop(sample_repo, monkeypatch, stop_reason):
+    pk.scan(sample_repo, "quick")
+    pack = pack_dir_for(sample_repo)
+
+    def reply(kw):
+        if 'Write the "overview" document' in kw["messages"][0]["content"]:
+            return stop_reason, "partial"
+        return "end_turn", "## About\n\nIt runs with make [Makefile:4-5]."
+
+    calls = _fake_anthropic(monkeypatch, reply)
+    results = llm.generate(pack, "claude", api_key="test-key")
+    return pack, calls, {r["doc_id"]: r for r in results}
+
+
+def test_generate_max_tokens_saves_nothing_and_continues(sample_repo, monkeypatch):
+    pack, calls, results = _generate_with_stop(sample_repo, monkeypatch, "max_tokens")
+    bad = results["overview"]
+    assert bad["ok"] is False and "output token limit" in bad["error"]
+    assert bad["citation_errors"] == [] and bad["inferred_items"] == 0
+    overview_calls = [c for c in calls if 'Write the "overview"' in c["messages"][0]["content"]]
+    assert len(overview_calls) == 1  # no retry on max_tokens
+    docs = {d["id"]: d["status"] for d in pk.load_manifest(pack)["documents"]}
+    assert docs["overview"] == "pending"
+    others = [r for k, r in results.items() if k != "overview"]
+    assert others and all(r["ok"] for r in others)
+    assert all(s == "written" for k, s in docs.items() if k != "overview")
+
+
+def test_generate_refusal_reported_per_document(sample_repo, monkeypatch):
+    pack, _, results = _generate_with_stop(sample_repo, monkeypatch, "refusal")
+    assert results["overview"]["ok"] is False and "declined" in results["overview"]["error"]
+    assert {d["id"]: d["status"] for d in pk.load_manifest(pack)["documents"]}["overview"] == "pending"
+
+
+def _ollama_num_ctx(monkeypatch, prompt):
+    import io
+
+    seen = {}
+
+    def fake_urlopen(req, timeout=None):
+        seen["body"] = json.loads(req.data)
+        return io.BytesIO(json.dumps({"message": {"content": "ok"}}).encode())
+
+    monkeypatch.setattr(llm.urllib.request, "urlopen", fake_urlopen)
+    assert llm.complete(prompt, "ollama") == "ok"
+    return seen["body"]["options"]["num_ctx"]
+
+
+def test_ollama_context_sized_to_prompt(monkeypatch):
+    assert _ollama_num_ctx(monkeypatch, "short") == 8192
+    assert _ollama_num_ctx(monkeypatch, "x" * 30_000) == 14336
+    assert _ollama_num_ctx(monkeypatch, "x" * 1_000_000) == 32768
+    assert llm.ollama_context("x" * 30_000) == 14336
+
+
+def test_evaluate_with_model_bad_json(sample_repo, monkeypatch):
+    import pytest
+
+    pk.scan(sample_repo, "quick")
+    pack = pack_dir_for(sample_repo)
+    for reply in ("no array here", "[not valid json}]"):
+        monkeypatch.setattr(llm, "complete", lambda *a, r=reply, **k: r)
+        with pytest.raises(ValueError, match="not a JSON array of questions"):
+            llm.evaluate_with_model(pack, "ollama", n=2)
