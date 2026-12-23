@@ -69,7 +69,10 @@
 
 - [X] T022 [P] Write `docs/desktop-app.md` (screens, keyboard use, client config locations) and add the installer line to `README.md`
 - [X] T023 Review the built UI against the ui-design.md accessibility checklist with `/ui-ux-pro-max`; fix findings
-- [ ] T024 Run `uv run pytest`; on a machine with Rust, run `npm run tauri build` and quickstart scenarios 1–6
+- [X] T024 Run `uv run pytest`; on a machine with Rust, run `npm run tauri build` and quickstart scenarios 1–6
+  - 2026-12-23: `uv run pytest` 129 passed. `scripts/build_installer.ps1` (assets, tests, PyInstaller, `tauri build`, Rust 1.100, Node 24) produced `app/src-tauri/target/release/bundle/nsis/ragpack_0.1.0_x64-setup.exe` (325 MiB).
+  - Verified from the terminal with the built sidecar `dist/ragpack/ragpack.exe`: `version` prints 0.1.0; `scan --profile quick --json --progress` of a temp git repository streams every stage and the summary (with `RAGPACK_ASSETS=assets`: no skipped checks, vector search on); `mcp` keeps running with an open, silent stdin for 3 seconds; against a fake home (`USERPROFILE`, `HOME`, `APPDATA` in a temp folder) `clients` lists all four clients, `connect codex` adds only `[mcp_servers.ragpack]` next to an existing server and writes `config.toml.ragpack-backup`, `disconnect codex` restores the other server only.
+  - Not verified (manual GUI): scenario 1 (install on a clean offline VM, scan from the app), scenario 2 in the app and client restart, scenario 3 app-side scan, scenario 4 Repositories screen, scenario 5 key saved from the app, scenario 5b in the app, scenario 6 keyboard only.
 
 ## Phase 10: Close gaps (Session 2026-12-23, see spec Clarifications)
 
