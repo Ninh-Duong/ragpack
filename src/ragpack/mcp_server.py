@@ -8,7 +8,7 @@ from mcp.server.mcpserver import MCPServer
 from ragpack import evaluate, index, writeback
 from ragpack import pack as pk
 from ragpack import profiles as prof
-from ragpack.paths import data_dir, resolve_pack
+from ragpack.paths import resolve_pack
 from ragpack.redact import redact_text
 
 server = MCPServer(
@@ -109,19 +109,8 @@ def write_back(pack: str, repo: str) -> str:
 @server.tool()
 def list_packs() -> str:
     """Packs in the data directory with revision, profile and document status."""
-    return _out(_list_packs())
-
-
-def _list_packs() -> list[dict]:
-    out = []
-    for m in sorted((data_dir() / "packs").glob("*/manifest.json")):
-        man = json.loads(m.read_text(encoding="utf-8"))
-        status = {}
-        for d in man["documents"]:
-            status[d["status"]] = status.get(d["status"], 0) + 1
-        out.append({"pack": str(m.parent), "repo": man["repo"]["name"], "revision": man["revision"],
-                    "profile": man["profile"], "documents": status})
-    return out
+    from ragpack import registry
+    return _out(registry.list_packs())
 
 
 def main() -> None:

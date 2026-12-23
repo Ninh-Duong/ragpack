@@ -54,6 +54,19 @@ def list_repos() -> list[dict]:
     return [{**e, "status": status(e)} for e in load()]
 
 
+def list_packs() -> list[dict]:
+    """Packs in the data directory with revision, profile and document status counts."""
+    out = []
+    for m in sorted((data_dir() / "packs").glob("*/manifest.json")):
+        man = json.loads(m.read_text(encoding="utf-8"))
+        status: dict[str, int] = {}
+        for d in man["documents"]:
+            status[d["status"]] = status.get(d["status"], 0) + 1
+        out.append({"pack": str(m.parent), "repo": man["repo"]["name"], "revision": man["revision"],
+                    "profile": man["profile"], "documents": status})
+    return out
+
+
 def remove(path: str, delete_pack: bool = False) -> dict:
     target = str(Path(path).resolve())
     entries = load()

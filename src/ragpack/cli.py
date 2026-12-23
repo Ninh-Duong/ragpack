@@ -74,8 +74,8 @@ def cmd_writeback(args):
 
 
 def cmd_list(args):
-    from ragpack.mcp_server import _list_packs
-    packs = _list_packs()
+    from ragpack.registry import list_packs
+    packs = list_packs()
     _print(args, packs, "\n".join(f"{p['repo']}  {p['profile']}  {p['documents']}  {p['pack']}"
                                   for p in packs) or "No packs yet.")
 
@@ -149,13 +149,13 @@ def cmd_open_citation(args):
     import shutil
     import subprocess
 
-    from ragpack.pack import _repo_root, load_manifest
+    from ragpack.pack import load_manifest, repo_root
     from ragpack.paths import resolve_pack
     pack = resolve_pack(args.pack)
     path, _, lines = args.citation.partition(":")
     if path not in load_manifest(pack)["files"]:
         raise ValueError(f"{path} is not a scanned file of this pack")
-    target = _repo_root(pack, load_manifest(pack)) / path
+    target = repo_root(pack) / path
     line = lines.split("-")[0] or "1"
     if shutil.which("code"):
         subprocess.run([shutil.which("code"), "-g", f"{target}:{line}"], check=False)

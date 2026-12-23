@@ -312,7 +312,7 @@ def read_file(pack: Path, path: str, start: int = 1, end: int | None = None) -> 
     manifest = load_manifest(pack)
     if path not in manifest["files"]:
         raise ValueError(f"{path} is not a scanned file of this pack")
-    repo = _repo_root(pack, manifest)
+    repo = repo_root(pack)
     text = (repo / path).read_text(encoding="utf-8", errors="replace")
     redacted, _ = redact_text(text, set(manifest["redactions"].get(path, [])))
     lines = redacted.splitlines()
@@ -320,7 +320,7 @@ def read_file(pack: Path, path: str, start: int = 1, end: int | None = None) -> 
     return "\n".join(f"{i}: {lines[i - 1]}" for i in range(max(start, 1), end + 1))
 
 
-def _repo_root(pack: Path, manifest: dict) -> Path:
+def repo_root(pack: Path) -> Path:
     """The manifest stores no absolute path; the registry file next to packs maps hash to path."""
     reg = load_json(pack, "repo_path.json")
     if not reg:
