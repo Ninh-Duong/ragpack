@@ -1,37 +1,29 @@
-"""Write-back as a .patch: every path under ragpack/.ai-context/; the target is never touched."""
+"""Write-back as a .patch: every path under ragpack/.ai-context/ unless the root pointer is asked for.
+
+The target is never touched; the user reviews and applies the patch.
+"""
 
 import difflib
 from pathlib import Path
 
+from ragpack import agentfiles
 from ragpack.pack import repo_root
 from ragpack.redact import redact_text, scrub_paths
 
 PREFIX = "ragpack/.ai-context"
 LOCAL_ONLY = {"repo_path.json", "vectors.npy"}  # machine-specific or binary
 
-GUIDE = """# Agent guide
-
-This repository has a ragpack knowledge pack in `ragpack/.ai-context/`.
-
-- Start with `ragpack/.ai-context/llms.txt`; read the documents it links before exploring code.
-- `chunks.jsonl` holds retrievable sections with source citations (`path:start-end`).
-- `findings.json` lists security findings by location; secret values are never included.
-- Statements marked *(inferred)* have no direct source evidence; verify them in the code.
-- If the code has changed since the pack's revision (see `manifest.json`), rescan with ragpack.
-"""
-
 
 def pack_files(pack: Path) -> dict[str, str]:
     repo = str(repo_root(pack)) if (pack / "repo_path.json").is_file() else None
-    files = {}
+    texts = {}
     for p in sorted(pack.rglob("*")):
         rel = p.relative_to(pack).as_posix()
         if p.is_file() and rel not in LOCAL_ONLY and not rel.startswith("eval/draft") and not rel.endswith((".lock", ".tmp")):
-            # Last guard: nothing written into the target repository may name a local path or hold a secret.
-            files[f"{PREFIX}/{rel}"] = redact_text(scrub_paths(p.read_text(encoding="utf-8"), repo))[0]
-    files[f"{PREFIX}/AGENTS.md"] = GUIDE
-    files[f"{PREFIX}/CLAUDE.md"] = "@AGENTS.md\n"  # Claude Code imports the guide
-    return files
+            texts[rel] = p.read_text(encoding="utf-8")
+    texts.update(agentfiles.generate(pack))  # AGENTS.md, CLAUDE.md (@AGENTS.md), SKILL.md, rules/
+    # Last guard: nothing written into the target repository may name a local path or hold a secret.
+    return {f"{PREFIX}/{rel}": redact_text(scrub_paths(text, repo))[0] for rel, text in texts.items()}
 
 
 def file_diff(path: str, old: str | None, new: str) -> str:
@@ -44,7 +36,7 @@ def file_diff(path: str, old: str | None, new: str) -> str:
     return header + "".join(lines)
 
 
-def write_back(pack: Path, repo: Path, patch: Path | None = None) -> dict:
+def write_back(pack: Path, repo: Path, patch: Path | None = None, root_pointer: bool = False) -> dict:
     repo = Path(repo)
     files = pack_files(pack)
     parts = []
@@ -52,6 +44,9 @@ def write_back(pack: Path, repo: Path, patch: Path | None = None) -> dict:
         target = repo / path
         old = target.read_text(encoding="utf-8") if target.is_file() else None
         parts.append(file_diff(path, old, text))
+    pointer = agentfiles.root_pointer(repo) if root_pointer else None
+    if pointer:  # opt-in: one added line in the root AGENTS.md or CLAUDE.md (amends 001 FR-012)
+        parts.append(file_diff(*pointer))
     patch = Path(patch) if patch else pack.parent / f"{pack.name}-ai-context.patch"
     patch.write_text("".join(parts), encoding="utf-8", newline="\n")
-    return {"patch_path": str(patch), "files": sorted(files)}
+    return {"patch_path": str(patch), "files": sorted(files), "root_pointer": pointer[0] if pointer else None}

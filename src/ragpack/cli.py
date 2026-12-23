@@ -53,7 +53,8 @@ def cmd_index(args):
 def cmd_query(args):
     from ragpack import index
     from ragpack.paths import resolve_pack
-    hits = index.query(resolve_pack(args.pack), args.question, args.k)
+    from ragpack.tokens import budget_hits
+    hits = budget_hits(index.query(resolve_pack(args.pack), args.question, args.k), args.max_tokens)
     _print(args, hits, "\n\n".join(f"[{h['chunk_id']}] cites {', '.join(h['citations'])}\n{h['text'][:400]}"
                                    for h in hits) or "No results.")
 
@@ -68,8 +69,9 @@ def cmd_eval(args):
 def cmd_writeback(args):
     from ragpack.paths import resolve_pack
     from ragpack.writeback import write_back
-    r = write_back(resolve_pack(args.pack), Path(args.repo), args.patch)
-    _print(args, r, f"Patch written: {r['patch_path']} ({len(r['files'])} files). "
+    r = write_back(resolve_pack(args.pack), Path(args.repo), args.patch, args.root_pointer)
+    pointer = f" Root pointer line added to {r['root_pointer']}." if r["root_pointer"] else ""
+    _print(args, r, f"Patch written: {r['patch_path']} ({len(r['files'])} files).{pointer} "
                     f"Review, then apply with: git apply <patch>")
 
 
@@ -213,11 +215,14 @@ def parser() -> argparse.ArgumentParser:
     q.add_argument("pack")
     q.add_argument("question")
     q.add_argument("-k", type=int, default=5)
+    q.add_argument("--max-tokens", type=int, help="return hits whose tokens sum to at most this")
     q.set_defaults(func=cmd_query)
     w = add("writeback", help="write a .patch adding the pack to the repository")
     w.add_argument("pack")
     w.add_argument("repo")
     w.add_argument("--patch", type=Path)
+    w.add_argument("--root-pointer", action="store_true",
+                   help="also add one line pointing to the pack to the root AGENTS.md or CLAUDE.md")
     w.set_defaults(func=cmd_writeback)
     for name, func in (("profiles", cmd_profiles), ("mcp", cmd_mcp),
                        ("clients", cmd_clients), ("version", cmd_version)):

@@ -27,6 +27,6 @@ def test_writeback_claude_imports_agents_and_skips_lock_files(sample_repo):
     files = writeback.pack_files(pack)
     prefix = writeback.PREFIX
     assert files[f"{prefix}/CLAUDE.md"] == "@AGENTS.md\n"
-    assert files[f"{prefix}/AGENTS.md"] == writeback.GUIDE
+    assert files[f"{prefix}/AGENTS.md"].startswith("# demo: agent guide")
     assert not [f for f in files if f.endswith((".lock", ".tmp"))]
 
