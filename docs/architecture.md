@@ -33,6 +33,7 @@ flowchart TD
 | `pack.py` | pack format, citation check, `write_doc`, scan pipeline, `read_file` |
 | `index.py` | chunks, embeddings, hybrid search, `llms.txt` |
 | `evaluate.py` | `eval_check`, `eval_record` |
+| `bench.py` | offline benchmark over `bench/` samples: Recall@k, MRR, SC-004-style score, Existence Ratio (development only) |
 | `writeback.py` | patch builder |
 | `llm.py` | optional own model (Claude SDK, Ollama HTTP) |
 | `cli.py`, `mcp_server.py` | the two entry points |

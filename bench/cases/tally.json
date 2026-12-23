@@ -1,0 +1,102 @@
+{
+ "docs": [
+  {
+   "id": "overview",
+   "title": "Overview",
+   "body": "## Purpose\n\ntally is a tiny command-line expense tracker that keeps its entries in a local JSON ledger file [README.md:3-3].\n\n## Features\n\n- Record an expense with an amount, a category and an optional note (`tally add`) [tally/cli.py:15-18].\n- Print the total spent per category (`tally report`) [tally/cli.py:31-33].\n- Export every entry to a CSV file (`tally export`) [tally/export.py:6-12].\n- Written in Python 3.11 with no runtime dependencies [pyproject.toml:1-4]."
+  },
+  {
+   "id": "architecture",
+   "title": "Architecture",
+   "body": "## Components\n\n- `tally/cli.py` builds the argument parser in `build_parser` and dispatches the command in `main` [tally/cli.py:11-36].\n- `Ledger` in `tally/ledger.py` holds `Entry` records, loads and saves the JSON file, and sums totals [tally/ledger.py:9-43].\n- `to_csv` in `tally/export.py` writes entries as CSV rows under a header row [tally/export.py:6-12].\n\n## Data flow\n\n`main` loads the ledger with `Ledger.load`, applies the command, and calls `Ledger.save` after an add [tally/cli.py:25-30].\n\n```mermaid\ngraph LR\n  cli[main] --> ledger[Ledger]\n  ledger --> file[(ledger file)]\n  cli --> export[to_csv]\n```"
+  },
+  {
+   "id": "usage",
+   "title": "Usage",
+   "body": "## Commands\n\n- `tally add AMOUNT CATEGORY NOTE` records an expense; the note is optional [tally/cli.py:15-18].\n- `tally report` prints one line per category with its total, sorted by category [tally/cli.py:31-33].\n- `tally export FILE` writes all entries with day, category, amount and note columns [tally/export.py:6-12].\n\n## Validation\n\n`add_entry` rejects an amount that is zero or negative with \"amount must be positive\", and stores the category in lower case so \"Food\" and \"food\" are one category [tally/ledger.py:32-37].\n\n## Options\n\nThe global `--ledger` option names the ledger file; without it the default ledger file in the current folder is used [tally/cli.py:8-13]."
+  },
+  {
+   "id": "ops",
+   "title": "Operations",
+   "body": "## Install\n\nInstall the package in editable mode with `pip install -e .`; this also installs the `tally` command [README.md:5-7] [pyproject.toml:6-7].\n\n## Test\n\nInstall the test extra and run `python -m pytest`; the tests check category totals and negative amounts [pyproject.toml:9-10] [tests/test_ledger.py:1-14]."
+  }
+ ],
+ "questions": [
+  {
+   "question": "How do I record a new expense?",
+   "evidence": [
+    "tally/cli.py",
+    "tally/ledger.py"
+   ],
+   "answer": [
+    "add"
+   ]
+  },
+  {
+   "question": "Where are the per-category totals computed?",
+   "evidence": [
+    "tally/ledger.py"
+   ],
+   "answer": [
+    "total_by_category"
+   ]
+  },
+  {
+   "question": "How can I get my spending data into a spreadsheet?",
+   "evidence": [
+    "tally/export.py"
+   ],
+   "answer": [
+    "csv"
+   ]
+  },
+  {
+   "question": "What happens if I enter a negative amount?",
+   "evidence": [
+    "tally/ledger.py"
+   ],
+   "answer": [
+    "positive"
+   ]
+  },
+  {
+   "question": "Where is the data stored on disk?",
+   "evidence": [
+    "tally/ledger.py",
+    "README.md"
+   ],
+   "answer": [
+    "json"
+   ]
+  },
+  {
+   "question": "How do I install tally?",
+   "evidence": [
+    "README.md",
+    "pyproject.toml"
+   ],
+   "answer": [
+    "pip install"
+   ]
+  },
+  {
+   "question": "How are the tests run?",
+   "evidence": [
+    "pyproject.toml",
+    "tests/test_ledger.py"
+   ],
+   "answer": [
+    "pytest"
+   ]
+  },
+  {
+   "question": "Which function parses the command-line arguments?",
+   "evidence": [
+    "tally/cli.py"
+   ],
+   "answer": [
+    "build_parser"
+   ]
+  }
+ ]
+}
