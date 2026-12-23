@@ -30,4 +30,4 @@ Add this server to your MCP client, then ask the agent to scan the repository an
 
 ## Documentation
 
-See [docs/](docs/): architecture, pack format, MCP tools, scan profiles, security, retrieval, evaluation, write-back, `ragpack.toml` steering, desktop app, installer, development.
+See [docs/](docs/): architecture, pack format, freshness and `ragpack check`, MCP tools, scan profiles, security, retrieval, evaluation, write-back, `ragpack.toml` steering, desktop app, installer, development.

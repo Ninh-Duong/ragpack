@@ -16,7 +16,7 @@ flowchart TD
   P --> A{who writes the prose docs?}
   A -->|default| M[agent via MCP: read_file, write_doc]
   A -->|optional| O[ragpack generate: Claude or Ollama]
-  M --> V[citation check, inferred labels]
+  M --> V[citation check, inferred labels, Mermaid and support checks, range anchors]
   O --> V
   V --> P
   P --> Q[query: MCP or CLI]
@@ -39,6 +39,8 @@ flowchart TD
 | `security.py` | runs scanners, normalizes findings, renders `security.md` |
 | `codemap.py` | languages, roles, symbols, modules, annotated folder tree |
 | `pack.py` | pack format, citation check, `write_doc`, scan pipeline, `read_file` |
+| `freshness.py` | range anchors, re-anchoring on rescan, `ragpack check` report ([freshness.md](freshness.md)) |
+| `validate.py` | Mermaid checks and claim-support warnings for `write_doc` |
 | `index.py` | chunks, embeddings, hybrid search, `llms.txt` |
 | `evaluate.py` | `eval_check`, `eval_record` |
 | `bench.py` | offline benchmark over `bench/` samples: Recall@k, MRR, SC-004-style score, Existence Ratio (development only) |

@@ -28,7 +28,7 @@ sequenceDiagram
 | `get_codemap(pack, module=None, offset=0, limit=200)` | modules, or files and symbols of one module, one page at a time: `{items, total, offset, next_offset}` (limit 1–1000; `next_offset` is null on the last page) |
 | `read_file(pack, path, start=1, end=None, max_tokens=None)` | redacted, numbered lines (max 400 per call; with `max_tokens`, whole lines within the budget and a note with the next start line) |
 | `get_findings(pack, min_severity="low")` | security findings |
-| `write_doc(pack, doc_id, title, body)` | save a document (secret-redacted); returns `citation_errors` and `inferred_items` |
+| `write_doc(pack, doc_id, title, body)` | save a document (secret-redacted); returns `ok`, `citation_errors`, `inferred_items`, `redacted_lines`, `diagram_errors` (Mermaid that cannot render; the document is not saved and the messages are also in `citation_errors`), `diagram_warnings` and `support_warnings` (cited sentences sharing no words with their lines; never blocking). Stores range anchors so rescans track freshness per cited range, see [freshness.md](freshness.md) |
 
 ## Using a pack
 

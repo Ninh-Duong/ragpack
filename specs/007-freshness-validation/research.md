@@ -17,4 +17,7 @@
 
 ## R3 Results
 
-Filled in at convergence (see tasks.md).
+- Test suite after the feature: 236 passed (46 new: 20 in tests/test_freshness.py, 25 in tests/test_validate.py, 1 redaction reference).
+- Every Mermaid diagram in `docs/` and the generated `tree.md` diagram validate without errors.
+- The rescan keeps one read per file with anchored documents and a changed cited file (tested by counting opens).
+- No timing change is expected for scans: anchor checks hash only the cited ranges of changed watched files; `find_range` is linear in the file length per moved anchor.

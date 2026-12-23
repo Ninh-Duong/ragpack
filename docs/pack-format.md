@@ -1,4 +1,4 @@
-# Pack format (version 1.2)
+# Pack format (version 1.3)
 
 A pack is a folder, by default `<data dir>/packs/<repo>-<hash>/` (`%LOCALAPPDATA%\ragpack-data` on Windows, `~/.local/share/ragpack` elsewhere, `RAGPACK_HOME` overrides).
 
@@ -23,7 +23,7 @@ Markdown with frontmatter: one JSON object between `---` lines (JSON is valid YA
 
 ```text
 ---
-{"id": "ops", "section": "ops", "title": "Run and operate", "citations": ["Makefile:4-5"], "inferred": false, "revision": "abc1234", "status": "written", "tokens": 42}
+{"id": "ops", "section": "ops", "title": "Run and operate", "citations": ["Makefile:4-5"], "inferred": false, "revision": "abc1234", "status": "written", "anchors": {"Makefile:4-5": "3f9a0c1d2b4e5f60"}, "tokens": 42}
 ---
 # Run and operate
 
@@ -35,8 +35,10 @@ Run the project with `make run` [Makefile:4-5].
 - Bracketed text is a citation candidate only when it contains `/` or ends with a file extension that starts with a letter; version-like text such as `[3.11]` or `[v1.0]` is not checked.
 - A paragraph, list item or table data row with no citation is labeled `*(inferred)*`.
 - `tokens`: tokens of the body (see [Tokens](#tokens)).
+- `anchors`: `{citation: hash}`, a 16-character sha256 of each cited range of the redacted, whitespace-normalised file text; `null` for a whole-file citation. The manifest entry carries the same `anchors`, and `stale_citations` when the document is stale. See [freshness.md](freshness.md).
+- `write_doc` also rejects a Mermaid block that cannot render and returns `diagram_warnings` and `support_warnings` ([freshness.md](freshness.md#checks-in-write_doc)).
 - `pages/<id>`: extra documents asked for in `ragpack.toml` ([ragpack-toml.md](ragpack-toml.md)).
-- Document status: `pending` → `written` → `stale` → `written`. A document goes stale on rescan when a file it cites, or for `modules/<name>` a file of that module, was changed, added or removed.
+- Document status: `pending` → `written` → `stale` → `written`. On rescan, a document with `anchors` goes stale when the content of a cited range changed or its file was removed, or when a whole-file citation's file changed; a cited range whose content moved to other lines is re-anchored (new line numbers in the body, `citations` and `anchors`) and the document stays written. A document without `anchors` (written before format 1.3) goes stale when a file it cites changed. For `modules/<name>`, adding, removing or changing a file of the module also makes it stale. `ragpack check` reports the same against the working tree without rescanning ([freshness.md](freshness.md)).
 - `manifest.json` and the repository list are written atomically (temporary file, then replace) under a `.lock` file, so parallel agents and rescans never lose a document.
 
 ## Chunks
@@ -55,6 +57,7 @@ Token counts use the bundled embedding model's `tokenizer.json` (BAAI/bge-small-
 
 ## Versions
 
+- **1.3**: `anchors` in document frontmatter and manifest entries, `stale_citations` in manifest entries, per-range staleness and re-anchoring on rescan (feature 007). 1.0–1.2 packs still load and are rescanned in full; their documents keep file-level staleness until rewritten.
 - **1.2**: `tokens` on documents and chunks, `manifest.tokenizer`, `manifest.language` from `ragpack.toml`, `findings.sarif`, `sbom.cdx.json`, `steering.json`, `pages/<id>` documents, `sbom` in `skipped_checks`, token counts in `llms.txt` (feature 005); `manifest.incremental`, code-map `parsed: false`, `embedding_model` carried over by a scan that skips the index stage (feature 004). 1.0 and 1.1 packs still load and are rescanned in full; a document or chunk without `tokens` is counted when needed.
 - **1.1**: chunk `status`, finding `end_line`, citation candidates, table-row labels, atomic locked writes. 1.0 packs still load: a chunk without `status` is `current`, a finding without `end_line` covers one line.
 - **1.0**: first format.
