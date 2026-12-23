@@ -95,3 +95,44 @@ def test_codemap_symbols_when_parser_installed(sample_repo, python_parser):
     syms = codemap.symbols((sample_repo / "src/app/main.py").read_text(), "python")
     kinds = {(s["kind"], s["name"]) for s in syms}
     assert ("class", "Converter") in kinds and ("method", "convert") in kinds and ("function", "main") in kinds
+
+
+def test_write_doc_redacts_body_and_title(sample_repo):
+    pk.scan(sample_repo, "quick")
+    pack = pack_dir_for(sample_repo)
+    body = f"## Config\n\nThe key is set in config [config.py:2-2].\n\nAWS_KEY = '{FAKE_AWS_KEY}'\n"
+    assert pk.write_doc(pack, "ops", f"Ops {FAKE_AWS_KEY}", body)["ok"]
+    text = pk.doc_path(pack, "ops").read_text(encoding="utf-8")
+    assert FAKE_AWS_KEY not in text and "[REDACTED:aws-access-key]" in text
+
+
+def test_redact_files_expands_finding_range(tmp_path):
+    (tmp_path / "k.txt").write_text("a\nb\nc\nd\ne\n", encoding="utf-8")
+    finding = {"path": "k.txt", "line": 2, "end_line": 4, "type": "secret"}
+    redactions, extra = pk._redact_files(tmp_path, ["k.txt"], [finding])
+    assert redactions == {"k.txt": [2, 3, 4]} and extra == []
+    redactions, _ = pk._redact_files(tmp_path, ["k.txt"], [{"path": "k.txt", "line": 5, "type": "secret"}])
+    assert redactions == {"k.txt": [5]}
+
+
+def test_version_like_brackets_are_not_citations():
+    counts = {"src/app/main.py": 14}
+    for text in ("Needs Python [3.11].", "Since [v1.0].", "Fixed in [2.0.1]."):
+        _, _, errors, _ = pk.check_citations(text, counts)
+        assert errors == [], text
+    for text in ("See [missing.toml].", "See [src/x.py:1-2]."):
+        _, _, errors, _ = pk.check_citations(text, counts)
+        assert len(errors) == 1, text
+
+
+def test_uncited_table_rows_labeled_inferred():
+    counts = {"Makefile": 7}
+    body = ("| Command | Effect |\n|---|---|\n| make run | runs it [Makefile:4-5] |\n"
+            "| make deploy | deploys |\n| *(inferred)* make x | y |")
+    labeled, count = pk.label_inferred(body, counts)
+    lines = labeled.splitlines()
+    assert lines[0] == "| Command | Effect |" and lines[1] == "|---|---|"
+    assert lines[2] == "| make run | runs it [Makefile:4-5] |"
+    assert lines[3] == "| *(inferred)* make deploy | deploys |"
+    assert lines[4] == "| *(inferred)* make x | y |"
+    assert count == 1
