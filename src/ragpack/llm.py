@@ -77,15 +77,22 @@ def _claude(prompt: str, model: str, api_key: str | None) -> str:
 
 
 def _relevant_files(doc_id: str, cmap: dict) -> list[str]:
+    """Context files for a document: README and entry points first, then by import PageRank (repo map), then path.
+
+    Packs without an import graph rank every file the same, so the order falls back to path order."""
+    from ragpack.graph import ranked
+    order = {p: i for i, p in enumerate(ranked(cmap))}
     files = cmap["files"]
     if doc_id.startswith("modules/"):
         from ragpack.codemap import module_of
         from ragpack.pack import module_doc_id
-        return [f["path"] for f in files if module_doc_id(module_of(f["path"])) == doc_id]
+        picked = [f for f in files if module_doc_id(module_of(f["path"])) == doc_id]
+        return [f["path"] for f in sorted(picked, key=lambda f: order.get(f["path"], 0))]
     want = {"overview": ("docs", "entry"), "architecture": ("entry", "source"),
             "usage": ("entry", "docs", "source"), "ops": ("config", "build", "docs")}.get(doc_id, ("entry", "docs", "source"))
     picked = [f for f in files if ("entry" in want and f["entry_point"]) or f["role"] in want]
-    picked.sort(key=lambda f: (not f["path"].lower().startswith("readme"), not f["entry_point"], f["path"]))
+    picked.sort(key=lambda f: (not f["path"].lower().startswith("readme"), not f["entry_point"],
+                               order.get(f["path"], 0)))
     return [f["path"] for f in picked]
 
 

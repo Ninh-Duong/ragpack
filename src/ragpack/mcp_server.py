@@ -14,9 +14,11 @@ server = MCPServer(
     "ragpack",
     instructions=(
         "ragpack builds a RAG Pack for a local git repository. Workflow: call scan(repo), then for "
-        "each pending document read get_codemap/get_tree/read_file and call write_doc with cited "
-        "Markdown ([path:start-end] after each fact); fix any citation_errors it returns. Then "
-        "call build_index and use query to answer questions about the repository."
+        "each pending document read get_codemap/get_doc(pack, 'tree')/read_file and call write_doc with "
+        "cited Markdown ([path:start-end] after each fact); fix any citation_errors it returns. Then "
+        "call build_index and use query to answer questions about the repository. Before or after "
+        "editing code, impact(pack) lists the changed files, the modules and documents they affect and "
+        "the files that import them. The write-pending-docs prompt walks through the whole workflow."
     ),
 )
 
@@ -37,10 +39,36 @@ def scan(repo: str, profile: str = "standard") -> str:
     return _out(pk.scan(Path(repo), profile))
 
 
+def _doc_text(pack: Path, doc_id: str) -> str:
+    """Body of a pack document listed in the manifest (ids outside it, such as '../x', are refused)."""
+    ids = [d["id"] for d in pk.load_manifest(pack)["documents"]]
+    if doc_id not in ids:
+        raise ValueError(f"unknown document {doc_id!r}; documents: {', '.join(ids)}")
+    path = pk.doc_path(pack, doc_id)
+    if not path.is_file():
+        raise ValueError(f"document {doc_id!r} is pending: write it with write_doc first")
+    return pk.read_document(path)[1]
+
+
+@server.tool()
+def get_doc(pack: str, doc_id: str) -> str:
+    """A pack document as Markdown: tree (annotated folder tree, module dependency graph, most imported
+    files), security, overview, architecture, usage, ops, modules/<name> or pages/<id>."""
+    return _out(_doc_text(resolve_pack(pack), doc_id))
+
+
 @server.tool()
 def get_tree(pack: str) -> str:
-    """Annotated folder tree of the scanned repository (Markdown)."""
-    return _out(pk.read_document(pk.doc_path(resolve_pack(pack), "tree"))[1])
+    """Deprecated alias of get_doc(pack, "tree"), kept for one release."""
+    return get_doc(pack, "tree")
+
+
+@server.tool()
+def impact(pack: str, base: str | None = None) -> str:
+    """Files changed in git (working tree against base, default HEAD, plus untracked files), the modules and
+    pack documents they affect, and the files that import them. Paths and ids only, no file content."""
+    from ragpack import impact as imp
+    return _out(imp.impact(resolve_pack(pack), base))
 
 
 @server.tool()
@@ -128,6 +156,58 @@ def list_packs() -> str:
     """Packs in the data directory with revision, profile and document status."""
     from ragpack import registry
     return _out(registry.list_packs())
+
+
+# ---------- resources and prompts ----------
+
+def _named_pack(name: str) -> Path:
+    """A pack folder of the data directory by its folder name (resource URIs carry names, never paths)."""
+    from ragpack.paths import data_dir
+    if not name or "/" in name or "\\" in name or name.startswith("."):
+        raise ValueError(f"invalid pack name {name!r}")
+    return resolve_pack(data_dir() / "packs" / name)
+
+
+@server.resource("ragpack://packs", name="packs", mime_type="application/json",
+                 description="Packs in the data directory; use their folder name in the other resource URIs.")
+def packs_resource() -> str:
+    from ragpack import registry
+    return _out([{**p, "name": Path(p["pack"]).name} for p in registry.list_packs()])
+
+
+@server.resource("ragpack://packs/{pack}/llms.txt", name="llms.txt", mime_type="text/plain",
+                 description="Index of a pack's documents with token counts.")
+def llms_resource(pack: str) -> str:
+    path = _named_pack(pack) / "llms.txt"
+    if not path.is_file():
+        raise ValueError("llms.txt not built yet: call build_index")
+    return _out(path.read_text(encoding="utf-8"))
+
+
+@server.resource("ragpack://packs/{pack}/docs/{+doc_id}", name="document", mime_type="text/markdown",
+                 description="A pack document (same text as get_doc), e.g. docs/tree or docs/modules/src-app.")
+def doc_resource(pack: str, doc_id: str) -> str:
+    return _out(_doc_text(_named_pack(pack), doc_id))
+
+
+@server.prompt(name="write-pending-docs", description="Scan a repository and write its pending documents.")
+def write_pending_docs(repo: str, profile: str = "standard") -> str:
+    return WRITE_PENDING.format(repo=repo, profile=profile)
+
+
+WRITE_PENDING = """Build the RAG Pack of the repository at {repo}.
+
+1. Call scan(repo="{repo}", profile="{profile}"). Note the returned `pack` and the `pending` documents with
+   their briefs.
+2. Read the map once: get_doc(pack, "tree") (folder tree, module dependency graph, most imported files) and
+   get_codemap(pack) (modules; pass module=<name> for its files and symbols).
+3. For each pending document, in order: read the files its brief names with read_file (use max_tokens on
+   large files), then call write_doc(pack, doc_id, title, body). Put a citation [path:start-end] after every
+   fact, using the line numbers read_file shows. If write_doc returns citation_errors, fix them and call it
+   again. Do not invent facts you did not read; say what is unknown.
+4. When no document is pending, call build_index(pack).
+5. Check one answer: query(pack, "<a question the docs should answer>") and confirm the hit cites real files.
+"""
 
 
 def main() -> None:

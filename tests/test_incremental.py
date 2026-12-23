@@ -77,7 +77,7 @@ def test_older_format_pack_rescans_in_full(sample_repo):
     pk.scan(sample_repo, "quick")
     pack = pack_dir_for(sample_repo)
     manifest = pk.load_manifest(pack)
-    assert manifest["pack_format_version"] == "1.2"
+    assert manifest["pack_format_version"] == "1.3"
     manifest["pack_format_version"] = "1.1"
     del manifest["incremental"]
     pk.save_manifest(pack, manifest)
@@ -157,8 +157,8 @@ def test_budget_holds_and_reports_what_it_skipped(sample_repo, monkeypatch):
         raise subprocess.TimeoutExpired("gitleaks", timeout)
     monkeypatch.setattr(security, "tool_path", lambda name: name)
     monkeypatch.setitem(security.RUNNERS, "gitleaks", slow_gitleaks)
-    real = codemap.symbols
-    monkeypatch.setattr(codemap, "symbols", lambda text, lang: time.sleep(0.1) or real(text, lang))
+    real = codemap.parse_source
+    monkeypatch.setattr(codemap, "parse_source", lambda text, lang: time.sleep(0.1) or real(text, lang))
     codemap._pack()  # the one-time parser load is not interruptible; keep it out of the timed scan
     t = time.monotonic()
     summary = pk.scan(sample_repo, "quick")
@@ -171,7 +171,7 @@ def test_budget_holds_and_reports_what_it_skipped(sample_repo, monkeypatch):
     manifest = _manifest(sample_repo)
     assert len(manifest["files"]) == len(pk.load_json(pack_dir_for(sample_repo), "codemap.json")["files"])
     unparsed = int(checks["codemap-symbols"].split("; ")[1].split()[0])
-    monkeypatch.setattr(codemap, "symbols", real)
+    monkeypatch.setattr(codemap, "parse_source", real)
     monkeypatch.setitem(profiles.PROFILES, "quick", {**profiles.PROFILES["quick"], "budget_seconds": 60})
     monkeypatch.setattr(security, "tool_path", lambda name: None)
     pk.scan(sample_repo, "quick")
