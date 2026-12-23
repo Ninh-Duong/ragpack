@@ -1,5 +1,6 @@
 import json
 import subprocess
+from pathlib import Path
 
 from ragpack import security
 
@@ -95,3 +96,61 @@ def test_render_security_cites_line_range():
                                  "line": 3, "end_line": 7, "rule": "private-key", "message": "Key",
                                  "fix": "Rotate."}])
     assert "[k.py:3-7]" in security.render_security(findings, [])
+
+
+def test_scanners_share_one_deadline(sample_repo, monkeypatch):
+    given = []
+
+    def slow(exe, repo, timeout, **_):
+        given.append(timeout)
+        import time
+        time.sleep(1.2)
+        return []
+    monkeypatch.setattr(security, "tool_path", lambda name: name)
+    for name in security.RUNNERS:
+        monkeypatch.setitem(security.RUNNERS, name, slow)
+    findings, skipped = security.scan(sample_repo, ["gitleaks", "osv-scanner", "semgrep"], 3)
+    assert len(given) == 2 and given[0] <= 3 and given[1] <= 3 - 1.2 + 0.1
+    assert skipped == [{"check": "semgrep", "reason": "profile time budget exceeded"}]
+
+
+def test_scanner_timeout_reports_budget(sample_repo, monkeypatch):
+    monkeypatch.setattr(security, "tool_path", lambda name: name)
+
+    def timeout(cmd, **kw):
+        raise subprocess.TimeoutExpired(cmd, kw.get("timeout"))
+    monkeypatch.setattr(subprocess, "run", timeout)
+    _, skipped = security.scan(sample_repo, ["gitleaks"], 10)
+    assert skipped == [{"check": "gitleaks", "reason": "stopped at the profile time budget"}]
+
+
+def _gitleaks_call(repo, monkeypatch, ignored):
+    seen = {}
+
+    def run(cmd, **kw):
+        seen["cmd"], seen["cwd"] = cmd, kw.get("cwd")
+        if "-c" in cmd:
+            seen["config"] = open(cmd[cmd.index("-c") + 1], encoding="utf-8").read()
+        return Done([])
+    monkeypatch.setattr(subprocess, "run", run)
+    security.run_gitleaks("gitleaks", repo, 10, ignored)
+    return seen
+
+
+def test_gitleaks_skips_ignored_dirs(sample_repo, monkeypatch):
+    seen = _gitleaks_call(sample_repo, monkeypatch, ["build", "out/gen"])
+    assert seen["cwd"] == str(sample_repo) and seen["cmd"][1:3] == ["dir", "."]
+    config = seen["config"]
+    assert "useDefault = true" in config and "[[allowlists]]" in config
+    assert r"'''^(?:\./)?build(?:[/\\]|$)'''" in config and r"out[/\\]gen" in config
+    assert not Path(seen["cmd"][seen["cmd"].index("-c") + 1]).exists()  # temporary config removed
+
+
+def test_gitleaks_extends_repository_config(sample_repo, monkeypatch):
+    (sample_repo / ".gitleaks.toml").write_text("title = 'own'\n", encoding="utf-8")
+    config = _gitleaks_call(sample_repo, monkeypatch, ["build"])["config"]
+    assert "useDefault" not in config and ".gitleaks.toml'''" in config
+
+
+def test_gitleaks_without_ignored_dirs_uses_no_config(sample_repo, monkeypatch):
+    assert "-c" not in _gitleaks_call(sample_repo, monkeypatch, [])["cmd"]

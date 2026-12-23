@@ -10,4 +10,9 @@
 
 - **Token budgets**: each hit carries `tokens`. `query --max-tokens N` (MCP `max_tokens`) keeps hits in rank order while their tokens sum to at most N; when the first hit alone is larger, it is cut to fit and marked `truncated: true`. MCP `read_file(..., max_tokens=N)` returns whole lines up to N tokens and ends with `... truncated at max_tokens=N: continue with start=<line>`. See [pack-format.md](pack-format.md#tokens) for how tokens are counted.
 
+## Speed
+
+- **Embedding reuse**: building the index keeps the vector of every chunk whose text (by sha256) is in the previous index of the same model, and embeds only new text, in batches of 256. During a scan, embedding stops between batches when the profile budget runs out; vector search is then listed as skipped ("profile time budget exceeded") until the next index build.
+- **Query cache**: the first query of a pack in a process loads the chunks, builds BM25 postings (term → chunks) and normalises the vectors; later queries reuse them and score only chunks that contain a query term. The cache is rebuilt when `chunks.jsonl` or `vectors.npy` changes (modification time or size); the stale status is re-read when `manifest.json` changes. Up to 8 packs stay cached. The long-running MCP server benefits most: warm queries over 20,000 chunks answer in a few milliseconds keyword-only, well under 200 ms with vector search (see `specs/004-incremental-scan/research.md`).
+
 Run `ragpack index <pack>` (or `build_index`) after writing documents; `scan` and `generate` do it for you.

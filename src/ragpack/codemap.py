@@ -87,13 +87,20 @@ def first_comment(text: str) -> str:
 
 
 def file_entry(repo: Path, path: str) -> dict:
-    text = (repo / path).read_text(encoding="utf-8", errors="replace")
+    return entry_from_text(path, (repo / path).read_text(encoding="utf-8", errors="replace"))
+
+
+def entry_from_text(path: str, text: str, parse: bool = True) -> dict:
+    """Code-map entry of one file; with parse=False symbols are skipped and the entry says so (`parsed: false`)."""
     lang = detect_language(path)
     name = path.rsplit("/", 1)[-1].lower()
-    return {"path": path, "language": lang, "summary": first_comment(redact_text(text[:2000])[0]),
-            "lines": text.count("\n") + (not text.endswith("\n") and bool(text)),
-            "role": role(path), "entry_point": name in ENTRY_NAMES or "__name__ == '__main__'" in text
-            or '__name__ == "__main__"' in text, "symbols": symbols(text, lang)}
+    entry = {"path": path, "language": lang, "summary": first_comment(redact_text(text[:2000])[0]),
+             "lines": text.count("\n") + (not text.endswith("\n") and bool(text)),
+             "role": role(path), "entry_point": name in ENTRY_NAMES or "__name__ == '__main__'" in text
+             or '__name__ == "__main__"' in text, "symbols": symbols(text, lang) if parse else []}
+    if not parse:
+        entry["parsed"] = False
+    return entry
 
 
 def module_of(path: str) -> str:
@@ -149,7 +156,11 @@ def render_tree(codemap: dict) -> str:
 
 
 def build_codemap(repo: Path, files: list[str]) -> dict:
-    entries = [file_entry(repo, f) for f in files]
+    return assemble([file_entry(repo, f) for f in files])
+
+
+def assemble(entries: list[dict]) -> dict:
+    """The code map from file entries: modules sorted by size, then the entries themselves."""
     groups = defaultdict(list)
     for e in entries:
         groups[module_of(e["path"])].append(e)

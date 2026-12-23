@@ -23,7 +23,8 @@ server = MCPServer(
 
 def _out(obj) -> str:
     # Strings are redacted before serialising: JSON escaping would hide the quotes patterns look for.
-    return redact_value(obj) if isinstance(obj, str) else json.dumps(redact_value(obj), indent=1)
+    # Compact separators: whitespace costs agent tokens and carries no information.
+    return redact_value(obj) if isinstance(obj, str) else json.dumps(redact_value(obj), separators=(",", ":"))
 
 
 @server.tool()
@@ -43,13 +44,22 @@ def get_tree(pack: str) -> str:
 
 
 @server.tool()
-def get_codemap(pack: str, module: str | None = None) -> str:
-    """Modules of the repository, or the files and symbols of one module."""
+def get_codemap(pack: str, module: str | None = None, offset: int = 0, limit: int = 200) -> str:
+    """Modules of the repository, or the files and symbols of one module, one page at a time.
+
+    Returns {items, total, offset, next_offset}; call again with offset=next_offset until it is null.
+    limit is 1 to 1000 (default 200).
+    """
     cmap = pk.load_json(resolve_pack(pack), "codemap.json")
     if module is None:
-        return _out(cmap["modules"])
-    from ragpack.codemap import module_of
-    return _out([f for f in cmap["files"] if module_of(f["path"]) == module])
+        items = cmap["modules"]
+    else:
+        from ragpack.codemap import module_of
+        items = [f for f in cmap["files"] if module_of(f["path"]) == module]
+    offset, limit = max(offset, 0), min(max(limit, 1), 1000)
+    end = offset + limit
+    return _out({"items": items[offset:end], "total": len(items), "offset": offset,
+                 "next_offset": end if end < len(items) else None})
 
 
 @server.tool()

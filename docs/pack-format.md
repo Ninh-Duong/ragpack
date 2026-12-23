@@ -3,8 +3,8 @@
 A pack is a folder, by default `<data dir>/packs/<repo>-<hash>/` (`%LOCALAPPDATA%\ragpack-data` on Windows, `~/.local/share/ragpack` elsewhere, `RAGPACK_HOME` overrides).
 
 ```text
-manifest.json     revision, profile, writer, files (sha256), redactions, skipped checks/paths, documents, budget
-codemap.json      modules and files: language, role, lines, entry point, summary, symbols
+manifest.json     revision, profile, writer, files (sha256), redactions, skipped checks/paths, documents, budget, incremental
+codemap.json      modules and files: language, role, lines, entry point, summary, symbols (parsed: false when skipped)
 findings.json     security findings (never secret values)
 findings.sarif    the same findings as SARIF 2.1.0 (no snippets)
 sbom.cdx.json     CycloneDX 1.5 SBOM from osv-scanner (absent when skipped)
@@ -47,10 +47,15 @@ Run the project with `make run` [Makefile:4-5].
 
 Token counts use the bundled embedding model's `tokenizer.json` (BAAI/bge-small-en-v1.5) when it is installed, else the estimate `ceil(characters / 4)`. `manifest.tokenizer` names the method (`BAAI/bge-small-en-v1.5` or `estimate-chars/4`). `llms.txt` shows each document's count and the total of `llms-full.txt`. Counts differ between models; use them as a budget guide.
 
+## Incremental rescans
+
+- `manifest.incremental` counts the work of the last scan: `files_parsed`, `files_reused` (code-map entries kept because the file's sha256 did not change), `chunks_embedded` and `chunks_reused` (vectors kept because the chunk text's sha256 did not change).
+- Reuse needs a previous pack of the same format and ragpack version; any other pack is rescanned in full. Delete the pack folder to force a full scan.
+- A code-map file with `parsed: false` had its symbols skipped because the time budget ran out; the next scan parses it.
+
 ## Versions
 
-- **1.2**: `tokens` on documents and chunks, `manifest.tokenizer`, `manifest.language` from `ragpack.toml`, `findings.sarif`, `sbom.cdx.json`, `steering.json`, `pages/<id>` documents, `sbom` in `skipped_checks`, token counts in `llms.txt`. 1.0 and 1.1 packs still load: a document or chunk without `tokens` is counted when needed.
-
+- **1.2**: `tokens` on documents and chunks, `manifest.tokenizer`, `manifest.language` from `ragpack.toml`, `findings.sarif`, `sbom.cdx.json`, `steering.json`, `pages/<id>` documents, `sbom` in `skipped_checks`, token counts in `llms.txt` (feature 005); `manifest.incremental`, code-map `parsed: false`, `embedding_model` carried over by a scan that skips the index stage (feature 004). 1.0 and 1.1 packs still load and are rescanned in full; a document or chunk without `tokens` is counted when needed.
 - **1.1**: chunk `status`, finding `end_line`, citation candidates, table-row labels, atomic locked writes. 1.0 packs still load: a chunk without `status` is `current`, a finding without `end_line` covers one line.
 - **1.0**: first format.
 
