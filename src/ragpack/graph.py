@@ -148,7 +148,7 @@ def render_dependencies(cmap: dict) -> list[str]:
     """Markdown lines: a Mermaid graph of module dependencies and the most imported files."""
     modules = cmap["modules"]
     ids = {m["name"]: f"m{i}" for i, m in enumerate(modules)}
-    arrows = [f'  {ids[m["name"]]}["{m["name"]}"] --> {ids[d]}["{d}"]'
+    arrows = [f'  {ids[m["name"]]}("{m["name"]}") --> {ids[d]}("{d}")'  # round nodes: [x] would read as a citation
               for m in modules for d in m.get("depends_on", []) if d in ids]
     lines = ["## Module dependencies", ""]
     if arrows:

@@ -111,7 +111,8 @@ def get_findings(pack: str, min_severity: str = "low") -> str:
 
 @server.tool()
 def write_doc(pack: str, doc_id: str, title: str, body: str) -> str:
-    """Save a pending document. Cite sources as [path:start-end]; returns citation_errors to fix."""
+    """Save a pending document. Cite sources as [path:start-end]; returns citation_errors to fix
+    (diagram_errors included) and diagram_warnings / support_warnings to review."""
     return _out(pk.write_doc(resolve_pack(pack), doc_id, title, body))
 
 

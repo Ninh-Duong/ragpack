@@ -211,6 +211,23 @@ def cmd_open_citation(args):
     _print(args, {"opened": str(target), "line": int(line)}, f"Opened {target}:{line}")
 
 
+def _check_text(r: dict) -> str:
+    lines = [f"Documents: {r['documents']} checked, {r['fresh']} fresh"]
+    lines += [f"stale {s['doc_id']}: {'; '.join(s['reasons'])}" for s in r["stale"]]
+    lines += [f"broken {b['doc_id']} [{b['citation']}]: {b['reason']}" for b in r["broken_citations"]]
+    lines += [f"moved {m['doc_id']} [{m['citation']}] -> {m['now']} (rescan to re-anchor)" for m in r["moved_citations"]]
+    return "\n".join(lines + ["OK" if r["ok"] else "Stale documents or broken citations found."])
+
+
+def cmd_check(args):
+    """Compare a pack with the repository as it is now; exit 1 with --exit-code when it is not fresh."""
+    from ragpack import freshness
+    from ragpack.paths import resolve_pack
+    r = freshness.report(resolve_pack(args.pack))
+    _print(args, r, _check_text(r))
+    return 1 if args.exit_code and not r["ok"] else 0
+
+
 def _desktop_commands(add) -> None:
     """Commands the desktop app calls: repository list, client connections, settings, pack view."""
     r = add("repos", help="scanned repositories and their status")
@@ -278,6 +295,10 @@ def parser() -> argparse.ArgumentParser:
     w.add_argument("--root-pointer", action="store_true",
                    help="also add one line pointing to the pack to the root AGENTS.md or CLAUDE.md")
     w.set_defaults(func=cmd_writeback)
+    c = add("check", help="report stale documents and broken citations (for CI)")
+    c.add_argument("pack")
+    c.add_argument("--exit-code", action="store_true", help="exit 1 when documents are stale or citations broken")
+    c.set_defaults(func=cmd_check)
     for name, func in (("profiles", cmd_profiles), ("mcp", cmd_mcp),
                        ("clients", cmd_clients), ("version", cmd_version)):
         add(name).set_defaults(func=func)
@@ -288,8 +309,7 @@ def parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
     try:
-        args.func(args)
-        return 0
+        return args.func(args) or 0  # a command may return its own exit code (check --exit-code)
     except (ValueError, FileNotFoundError) as e:
         print(json.dumps({"error": str(e)}) if args.json else f"error: {e}", file=sys.stdout if args.json else sys.stderr)
         return 1

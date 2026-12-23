@@ -108,7 +108,7 @@ def test_assemble_adds_module_dependencies_and_tree_diagram():
     deps = {m["name"]: m["depends_on"] for m in cmap["modules"]}
     assert deps == {"src/app": [], "tests": ["src/app"]}
     tree = codemap.render_tree(cmap)
-    assert "## Module dependencies" in tree and '["tests"] --> ' in tree
+    assert "## Module dependencies" in tree and '("tests") --> ' in tree
     assert "- `src/app/main.py`: imported by 1 files [src/app/main.py]" in tree
     assert tree == codemap.render_tree(codemap.assemble(entries))
     alone = codemap.render_tree(codemap.assemble(entries[1:2]))
@@ -130,7 +130,7 @@ def test_scan_stores_imports_and_rescans_keep_them(sample_repo, python_parser):
     assert files["src/app/main.py"]["imports"] == ["src/app/__init__.py", "src/app/extra.py"]  # reused, re-resolved
     assert files["tests/test_main.py"]["import_names"] == ["app.main", "app.main.Converter"]
     tree = pk.read_document(pk.doc_path(pack, "tree"))[1]
-    assert "## Module dependencies" in tree and '["tests"] --> ' in tree
+    assert "## Module dependencies" in tree and '("tests") --> ' in tree
 
 
 def test_format_1_2_pack_rescans_in_full_and_gains_imports(sample_repo, python_parser):

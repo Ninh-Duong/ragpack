@@ -11,6 +11,7 @@
 | `ragpack eval <pack>` | Self-evaluation with the own model (question generation + judge). | `--questions 20` |
 | `ragpack impact <pack>` | Files changed in git against a base revision (default `HEAD`) plus untracked files, with their modules, affected documents and importing files (feature 008). | `--base <rev>` |
 | `ragpack writeback <pack> <repo>` | Write `<pack-name>-ai-context.patch` next to the pack (paths under `ragpack/.ai-context/`). | `--patch <file>` |
+| `ragpack check <pack>` | Report stale documents, broken and moved citations against the working tree (feature 007). | `--exit-code` (1 when stale or broken), `--json` |
 | `ragpack repos` | Scanned repositories with status and pack path (replaces `list`, removed in feature 003). | `--remove <path>`, `--delete-pack` |
 | `ragpack profiles` | Print scan profiles with limits and budgets. | |
 | `ragpack mcp` | Run the MCP server on stdio. | |

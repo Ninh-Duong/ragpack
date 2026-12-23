@@ -66,6 +66,7 @@ Run `make install` [Makefile:3-5].
 
 - A citation is `path:start-end` or `path`; it must name a file in `manifest.files` and lines within its length.
 - A paragraph or list item without a citation is prefixed `*(inferred)*`; `inferred` is true when any such item exists.
+- Format 1.3 (feature 007) adds `anchors` (`{citation: hash | null}`) to the frontmatter and the manifest entry, and `stale_citations` to stale manifest entries; see [007 data model](../007-freshness-validation/data-model.md).
 
 ## Chunk (`chunks.jsonl`)
 
