@@ -34,35 +34,49 @@ def is_secret_file(path: str) -> bool:
     return any(fnmatch.fnmatch(name, pat) for pat in SECRET_FILES)
 
 
-def _skip_reason(full: Path) -> str | None:
-    size = full.stat().st_size
-    if size > MAX_FILE_BYTES:
-        return "larger than 1 MB"
-    with full.open("rb") as f:
-        if b"\0" in f.read(8192):
-            return "binary"
-    return None
+def list_files(repo: Path, profile: dict, on_read=None) -> tuple[list[str], list[dict]]:
+    """Return (files, skipped) with repository-relative forward-slash paths.
 
-
-def list_files(repo: Path, profile: dict) -> tuple[list[str], list[dict]]:
-    """Return (files, skipped) with repository-relative forward-slash paths."""
+    Each kept file is read once; `on_read(path, data)` receives its bytes so callers need no second read.
+    Name, size and profile limits are checked before the read, so files past a limit are never opened.
+    """
     names = [n for n in git(repo, "ls-files", "-co", "--exclude-standard", "-z").split("\0") if n]
     files, skipped, total = [], [], 0
     for name in sorted(names):
         full = repo / name
         if not full.is_file():
             continue
-        reason = "secret file" if is_secret_file(name) else _skip_reason(full)
-        if not reason and len(files) >= profile["max_files"]:
-            reason = "profile file limit"
-        if not reason and total + full.stat().st_size > profile["max_bytes"]:
-            reason = "profile size limit"
+        size = full.stat().st_size
+        reason = _skip_reason(name, size, len(files), total, profile)
+        data = None if reason else full.read_bytes()
+        if data is not None and b"\0" in data[:8192]:
+            reason = "binary"
         if reason:
             skipped.append({"path": name, "reason": reason})
             continue
         files.append(name)
-        total += full.stat().st_size
+        total += size
+        if on_read:
+            on_read(name, data)
     return files, skipped
+
+
+def _skip_reason(name: str, size: int, kept: int, total: int, profile: dict) -> str | None:
+    if is_secret_file(name):
+        return "secret file"
+    if size > MAX_FILE_BYTES:
+        return "larger than 1 MB"
+    if kept >= profile["max_files"]:
+        return "profile file limit"
+    if total + size > profile["max_bytes"]:
+        return "profile size limit"
+    return None
+
+
+def ignored_dirs(repo: Path) -> list[str]:
+    """Git-ignored directories (untracked, collapsed by git), repository-relative without the trailing slash."""
+    out = git(repo, "ls-files", "-o", "-i", "--exclude-standard", "--directory", "-z")
+    return sorted(n.rstrip("/") for n in out.split("\0") if n.endswith("/"))
 
 
 def sha256(path: Path) -> str:

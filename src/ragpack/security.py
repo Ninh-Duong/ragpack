@@ -5,6 +5,8 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
+import time
 from pathlib import Path
 
 from ragpack.paths import assets_dir
@@ -12,6 +14,7 @@ from ragpack.paths import assets_dir
 SEVERITIES = ["critical", "high", "medium", "low", "info"]
 _SEMGREP = {"ERROR": "high", "WARNING": "medium", "INFO": "low"}
 # Semgrep rules that report hard-coded credentials; their lines are redacted like gitleaks findings.
+MAX_ALLOWLIST = 1000  # ignored folders passed to gitleaks
 _SECRET_RULE = re.compile(r"(?i)secrets?\.|hardcoded|hard-coded|-secret|-token|-password|api-key")
 
 
@@ -22,9 +25,9 @@ def tool_path(name: str) -> str | None:
     return shutil.which(name)
 
 
-def _run(cmd: list[str], timeout: float, env: dict | None = None, empty_exit: tuple = ()) -> object:
+def _run(cmd: list[str], timeout: float, env: dict | None = None, empty_exit: tuple = (), cwd=None) -> object:
     r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                       timeout=max(timeout, 1), env={**os.environ, **(env or {})})
+                       timeout=max(timeout, 1), env={**os.environ, **(env or {})}, cwd=cwd)
     if r.returncode in empty_exit and not (r.stdout or "").strip():
         return None
     try:
@@ -41,9 +44,39 @@ def _rel(repo: Path, path: str) -> str:
         return p.as_posix()
 
 
-def run_gitleaks(exe: str, repo: Path, timeout: float) -> list[dict]:
-    data = _run([exe, "dir", str(repo), "--report-format", "json", "--report-path", "-",
-                 "--redact", "--no-banner", "--exit-code", "0"], timeout) or []
+def _dir_pattern(folder: str) -> str:
+    """RE2 pattern for a repository-relative folder and everything below it, with either path separator."""
+    sep = r"[/\\]"
+    escaped = re.escape(folder).replace("\\ ", " ")  # RE2 rejects an escaped space
+    return r"^(?:\./)?" + escaped.replace("/", sep) + f"(?:{sep}|$)"
+
+
+def _gitleaks_config(repo: Path, ignored: list[str]) -> str | None:
+    """A temporary config that extends the default (or the repository's own) and allowlists ignored folders.
+
+    gitleaks runs from the repository folder on ".", so each pattern is anchored at the repository root.
+    """
+    if not ignored:
+        return None
+    q = "'" * 3  # TOML literal string: backslashes stay as written
+    own = repo / ".gitleaks.toml"
+    extend = f"path = {q}{own}{q}" if own.is_file() else "useDefault = true"
+    paths = ",\n  ".join(q + _dir_pattern(d) + q for d in ignored[:MAX_ALLOWLIST])
+    fd, name = tempfile.mkstemp(prefix="ragpack-gitleaks-", suffix=".toml")
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(f'[extend]\n{extend}\n\n[[allowlists]]\ndescription = "ragpack: git-ignored folders"\n'
+                f"paths = [\n  {paths}\n]\n")
+    return name
+
+
+def run_gitleaks(exe: str, repo: Path, timeout: float, ignored: list[str] = ()) -> list[dict]:
+    config = _gitleaks_config(repo, list(ignored))
+    try:
+        data = _run([exe, "dir", ".", *(["-c", config] if config else []), "--report-format", "json",
+                     "--report-path", "-", "--redact", "--no-banner", "--exit-code", "0"], timeout, cwd=str(repo)) or []
+    finally:
+        if config:
+            Path(config).unlink(missing_ok=True)
     return [{"tool": "gitleaks", "type": "secret", "severity": "high",
              "path": _rel(repo, f.get("File", "")), "line": f.get("StartLine"),
              "end_line": f.get("EndLine") or f.get("StartLine"),
@@ -91,17 +124,24 @@ def run_semgrep(exe: str, repo: Path, timeout: float) -> list[dict]:
 RUNNERS = {"gitleaks": run_gitleaks, "osv-scanner": run_osv, "semgrep": run_semgrep}
 
 
-def scan(repo: Path, checks: list[str], timeout: float) -> tuple[list[dict], list[dict]]:
-    """Return (findings, skipped_checks)."""
+def scan(repo: Path, checks: list[str], timeout: float, ignored: list[str] = ()) -> tuple[list[dict], list[dict]]:
+    """Return (findings, skipped_checks). All checks share one deadline `timeout` seconds from now;
+    `ignored` lists git-ignored folders that gitleaks must not walk."""
+    deadline = time.monotonic() + timeout
     findings, skipped = [], []
     for check in checks:
-        exe = tool_path(check)
+        exe, left = tool_path(check), deadline - time.monotonic()
         if not exe:
             skipped.append({"check": check, "reason": "tool not installed"})
             continue
+        if left < 1:
+            skipped.append({"check": check, "reason": "profile time budget exceeded"})
+            continue
         try:
-            findings += RUNNERS[check](exe, repo, timeout)
-        except (RuntimeError, subprocess.TimeoutExpired, OSError) as e:
+            findings += RUNNERS[check](exe, repo, left, **({"ignored": ignored} if check == "gitleaks" else {}))
+        except subprocess.TimeoutExpired:
+            skipped.append({"check": check, "reason": "stopped at the profile time budget"})
+        except (RuntimeError, OSError) as e:
             skipped.append({"check": check, "reason": f"failed: {e}"})
     return findings, skipped
 

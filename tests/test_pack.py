@@ -106,13 +106,23 @@ def test_write_doc_redacts_body_and_title(sample_repo):
     assert FAKE_AWS_KEY not in text and "[REDACTED:aws-access-key]" in text
 
 
-def test_redact_files_expands_finding_range(tmp_path):
-    (tmp_path / "k.txt").write_text("a\nb\nc\nd\ne\n", encoding="utf-8")
+def test_merge_redactions_expands_finding_range():
     finding = {"path": "k.txt", "line": 2, "end_line": 4, "type": "secret"}
-    redactions, extra = pk._redact_files(tmp_path, ["k.txt"], [finding])
+    redactions, extra = pk._merge_redactions({}, {"k.txt": 5}, [finding])
     assert redactions == {"k.txt": [2, 3, 4]} and extra == []
-    redactions, _ = pk._redact_files(tmp_path, ["k.txt"], [{"path": "k.txt", "line": 5, "type": "secret"}])
+    redactions, _ = pk._merge_redactions({}, {"k.txt": 5}, [{"path": "k.txt", "line": 5, "type": "secret"}])
     assert redactions == {"k.txt": [5]}
+    redactions, _ = pk._merge_redactions({}, {"k.txt": 5}, [{"path": "k.txt", "line": 9, "type": "secret"}])
+    assert redactions == {}  # a line past the end of the file is not a line of the file
+
+
+def test_merge_redactions_matches_redact_text():
+    from ragpack.redact import redact_text
+    text = "a = 1\npassword = '" + "hunter2" * 2 + "'\nb = 2\nc = 3\n"
+    hits = redact_text(text)[1]
+    redactions, extra = pk._merge_redactions({"x.py": hits}, {"x.py": 4}, [{"path": "x.py", "line": 3, "type": "secret"}])
+    assert redactions["x.py"] == [h["line"] for h in redact_text(text, {3})[1]]
+    assert [(f["line"], f["rule"]) for f in extra] == [(2, "generic-secret")]
 
 
 def test_version_like_brackets_are_not_citations():

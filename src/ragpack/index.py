@@ -1,9 +1,12 @@
 """Chunks, embeddings, hybrid (BM25 + vector) search, and llms.txt files."""
 
+import hashlib
 import json
 import math
 import re
-from collections import Counter
+import threading
+import time
+from collections import Counter, defaultdict
 from pathlib import Path
 
 from ragpack import jsonio
@@ -12,7 +15,11 @@ from ragpack.paths import assets_dir
 
 EMBED_MODEL = "BAAI/bge-small-en-v1.5"
 RRF_K = 60
+BATCH = 256  # texts per embedding call; the deadline is checked between batches
+MAX_CACHED = 8  # packs whose query index stays in memory
 _model_cache: dict = {}
+_cache: dict = {}
+_cache_lock = threading.Lock()
 
 
 def _stem(word: str) -> str:
@@ -81,12 +88,57 @@ def embed(texts: list[str]):
         return None
 
 
-def build(pack: Path) -> dict:
+def _model_available() -> bool:
+    return "model" in _model_cache or (assets_dir() / "models").is_dir()
+
+
+def _sha(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _previous_vectors(pack: Path) -> dict:
+    """{sha256 of chunk text: vector} from the index on disk, when it used this model and is aligned."""
+    p = pack / "vectors.npy"
+    if (load_json(pack, "manifest.json") or {}).get("embedding_model") != EMBED_MODEL or not p.is_file():
+        return {}
+    import numpy as np
+    old = load_chunks(pack)
+    try:
+        m = np.load(p)
+    except (OSError, ValueError):
+        return {}
+    return {_sha(c["text"]): m[i] for i, c in enumerate(old)} if len(m) == len(old) else {}
+
+
+def _vectors(texts: list[str], previous: dict, deadline: float | None) -> tuple:
+    """Return (vectors or None, chunks embedded, chunks reused, reason when vector search is skipped)."""
+    keys = [_sha(t) for t in texts]
+    todo = list(dict.fromkeys(k for k in keys if k not in previous))
+    if not texts or (not todo and not _model_available()):
+        return None, 0, 0, "embedding model not installed"
+    by_key, new = dict(zip(keys, texts, strict=True)), {}
+    for i in range(0, len(todo), BATCH):
+        if deadline is not None and time.monotonic() > deadline:
+            return None, len(new), 0, "profile time budget exceeded"
+        batch = todo[i:i + BATCH]
+        v = embed([by_key[k] for k in batch])
+        if v is None:
+            return None, 0, 0, "embedding model not installed"
+        new.update(zip(batch, v, strict=True))
+    import numpy as np
+    vectors = np.array([previous[k] if k in previous else new[k] for k in keys], dtype="float32")
+    return vectors, len(new), sum(k in previous for k in keys), None
+
+
+def build(pack: Path, deadline: float | None = None) -> dict:
+    """Write chunks, vectors and llms files. Vectors of unchanged chunk text are reused from the previous index;
+    new text is embedded in batches until `deadline` (time.monotonic) passes."""
     chunks = doc_chunks(pack, line_counts(pack)) + file_chunks(pack)
+    previous = _previous_vectors(pack)  # read before the files are replaced
+    vectors, embedded, reused, reason = _vectors([c["text"] for c in chunks], previous, deadline)
     with (pack / "chunks.jsonl").open("w", encoding="utf-8") as f:
         for c in chunks:
             f.write(json.dumps(c) + "\n")
-    vectors = embed([c["text"] for c in chunks]) if chunks else None
     if vectors is not None:
         import numpy as np
         np.save(pack / "vectors.npy", vectors)
@@ -96,13 +148,14 @@ def build(pack: Path) -> dict:
     def record_index(manifest: dict) -> dict:
         manifest["skipped_checks"] = [s for s in manifest["skipped_checks"] if s["check"] != "vector-search"]
         manifest["embedding_model"] = EMBED_MODEL if vectors is not None else None
-        if vectors is None:
-            manifest["skipped_checks"].append({"check": "vector-search", "reason": "embedding model not installed"})
+        manifest.setdefault("incremental", {}).update(chunks_embedded=embedded, chunks_reused=reused)
+        if reason:
+            manifest["skipped_checks"].append({"check": "vector-search", "reason": reason})
         return manifest
 
     jsonio.update_json(pack / "manifest.json", record_index)
     write_llms(pack)
-    return {"chunks": len(chunks), "vector_search": vectors is not None}
+    return {"chunks": len(chunks), "vector_search": vectors is not None, "embedded": embedded, "reused": reused}
 
 
 def load_chunks(pack: Path) -> list[dict]:
@@ -110,43 +163,103 @@ def load_chunks(pack: Path) -> list[dict]:
     return [json.loads(line) for line in p.read_text(encoding="utf-8").splitlines()] if p.is_file() else []
 
 
-def bm25_rank(question: str, docs: list[list[str]], k1: float = 1.5, b: float = 0.75) -> list[int]:
-    n = len(docs)
-    avg = sum(map(len, docs)) / max(n, 1)
-    df = Counter(t for d in docs for t in set(d))
-    q = set(tokens(question))
-    scores = []
+# ---------- query (cached per pack for the long-running MCP server) ----------
+
+def _stamp(p: Path):
+    try:
+        st = p.stat()
+        return st.st_mtime_ns, st.st_size
+    except FileNotFoundError:
+        return None
+
+
+def _cached(key: tuple, stamp, load):
+    """Value of `key` while `stamp` is unchanged; `load()` builds it otherwise. Oldest entries are dropped first."""
+    with _cache_lock:
+        hit = _cache.get(key)
+    if hit and hit[0] == stamp:
+        return hit[1]
+    value = load()
+    with _cache_lock:
+        while len(_cache) >= 2 * MAX_CACHED:  # two entries per pack: index and stale set
+            _cache.pop(next(iter(_cache)))
+        _cache[key] = (stamp, value)
+    return value
+
+
+def _postings(docs: list[list[str]]) -> dict:
+    postings = defaultdict(list)
     for i, d in enumerate(docs):
-        tf = Counter(d)
-        s = sum(math.log(1 + (n - df[t] + 0.5) / (df[t] + 0.5)) * tf[t] * (k1 + 1)
-                / (tf[t] + k1 * (1 - b + b * len(d) / avg)) for t in q if t in tf)
-        scores.append((s, i))
-    return [i for s, i in sorted(scores, reverse=True) if s > 0]
+        for t, tf in Counter(d).items():
+            postings[t].append((i, tf))
+    lengths = [len(d) for d in docs]
+    return {"postings": dict(postings), "lengths": lengths, "avg": sum(lengths) / max(len(docs), 1)}
 
 
-def vector_rank(pack: Path, question: str) -> list[int]:
-    p = pack / "vectors.npy"
-    if not p.is_file():
+def _bm25(stats: dict, question: str, k1: float = 1.5, b: float = 0.75) -> list[int]:
+    """BM25 over the postings of the question's terms only; ties ordered by chunk index, highest first."""
+    lengths, avg, n = stats["lengths"], stats["avg"], len(stats["lengths"])
+    scores: dict[int, float] = {}
+    for t in set(tokens(question)):
+        posting = stats["postings"].get(t, ())
+        idf = math.log(1 + (n - len(posting) + 0.5) / (len(posting) + 0.5))
+        for i, tf in posting:
+            scores[i] = scores.get(i, 0) + idf * tf * (k1 + 1) / (tf + k1 * (1 - b + b * lengths[i] / avg))
+    return [i for i, s in sorted(scores.items(), key=lambda x: (x[1], x[0]), reverse=True) if s > 0]
+
+
+def bm25_rank(question: str, docs: list[list[str]], k1: float = 1.5, b: float = 0.75) -> list[int]:
+    return _bm25(_postings(docs), question, k1, b)
+
+
+def _load_searcher(pack: Path) -> dict:
+    chunks = load_chunks(pack)
+    stats = _postings([tokens(c["text"] + " " + " ".join(c["symbols"])) for c in chunks])
+    unit, p = None, pack / "vectors.npy"
+    if p.is_file():
+        import numpy as np
+        m = np.load(p)
+        if len(m) == len(chunks):
+            unit = m / (np.linalg.norm(m, axis=1, keepdims=True) + 1e-9)
+    return {**stats, "chunks": chunks, "unit": unit}
+
+
+def _searcher(pack: Path) -> dict:
+    stamp = (_stamp(pack / "chunks.jsonl"), _stamp(pack / "vectors.npy"))
+    return _cached(("index", str(Path(pack).resolve())), stamp, lambda: _load_searcher(pack))
+
+
+def _stale(pack: Path) -> set[str]:
+    # The manifest is the truth: a rescan can mark documents stale without rebuilding the index.
+    def load() -> set[str]:
+        return {d["id"] for d in (load_json(pack, "manifest.json") or {}).get("documents", []) if d["status"] == "stale"}
+    return _cached(("stale", str(Path(pack).resolve())), _stamp(pack / "manifest.json"), load)
+
+
+def _vector_rank(searcher: dict, question: str) -> list[int]:
+    if searcher["unit"] is None:
         return []
     q = embed([question])
     if q is None:
         return []
     import numpy as np
-    m = np.load(p)
-    sims = m @ q[0] / (np.linalg.norm(m, axis=1) * np.linalg.norm(q[0]) + 1e-9)
-    return [int(i) for i in np.argsort(-sims)]
+    sims = searcher["unit"] @ (q[0] / (np.linalg.norm(q[0]) + 1e-9))
+    return [int(i) for i in np.argsort(-sims)[:100]]
+
+
+def vector_rank(pack: Path, question: str) -> list[int]:
+    return _vector_rank(_searcher(pack), question)
 
 
 def query(pack: Path, question: str, k: int = 5) -> list[dict]:
-    chunks = load_chunks(pack)
+    searcher = _searcher(pack)
+    chunks = searcher["chunks"]
     fused: dict[int, float] = {}
-    for ranking in (bm25_rank(question, [tokens(c["text"] + " " + " ".join(c["symbols"])) for c in chunks]),
-                    vector_rank(pack, question)):
+    for ranking in (_bm25(searcher, question), _vector_rank(searcher, question)):
         for rank, i in enumerate(ranking[:100]):
             fused[i] = fused.get(i, 0) + 1 / (RRF_K + rank + 1)
     top = sorted(fused, key=fused.get, reverse=True)[:k]
-    # The manifest is the truth: a rescan can mark documents stale without rebuilding the index.
-    stale = {d["id"] for d in (load_json(pack, "manifest.json") or {}).get("documents", []) if d["status"] == "stale"}
+    stale = _stale(pack)
     return [{"chunk_id": chunks[i]["id"], "text": chunks[i]["text"], "citations": chunks[i]["citations"],
              "score": round(fused[i], 5),
              "status": "stale" if chunks[i]["doc"] in stale else chunks[i].get("status", "current")}

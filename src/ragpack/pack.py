@@ -1,8 +1,10 @@
 """Pack format: manifest, documents with JSON frontmatter, citation checks, and the scan pipeline."""
 
+import hashlib
 import json
 import re
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -10,7 +12,7 @@ from ragpack import __version__, codemap, ingest, jsonio, profiles, security
 from ragpack.paths import pack_dir_for, path_hash
 from ragpack.redact import lines_of, redact_text, scrub_paths
 
-PACK_FORMAT_VERSION = "1.1"
+PACK_FORMAT_VERSION = "1.2"
 MODEL_DOCS = ["overview", "architecture", "usage", "ops"]
 BRIEFS = {
     "overview": "What the repository does, who it is for, its main features and tech stack. "
@@ -178,23 +180,63 @@ def _used(start: float) -> float:
     return round(time.monotonic() - start, 2)
 
 
-def _redact_files(repo: Path, files: list[str], secret_findings: list[dict]) -> tuple[dict, list[dict]]:
-    """Return (redactions {path: [lines]}, builtin findings for lines scanners missed)."""
+class _FilePass:
+    """The one read of each file (FR-001): sha256, built-in redaction hits, line count and code-map entry.
+
+    An entry is reused from the previous scan when the file's sha256 is unchanged and the previous pack has
+    the same format and ragpack version; once the deadline passes, symbols are no longer parsed (the entry
+    says `parsed: false` and the next scan parses it). Text is not kept, so memory stays flat.
+    """
+
+    def __init__(self, old: dict | None, old_cmap: dict, deadline: float):
+        same = bool(old) and (old.get("pack_format_version"), old.get("ragpack_version")) == (PACK_FORMAT_VERSION,
+                                                                                            __version__)
+        self.old_hashes = old["files"] if same else {}
+        self.old_entries = {e["path"]: e for e in old_cmap["files"]} if same else {}
+        self.deadline = deadline
+        self.hashes, self.hits, self.lines, self.entries = {}, {}, {}, []
+        self.parsed = self.reused = self.unparsed = 0
+
+    def __call__(self, path: str, data: bytes) -> None:
+        digest = hashlib.sha256(data).hexdigest()
+        text = data.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")  # as read_text
+        self.hashes[path] = digest
+        hits = redact_text(text)[1]
+        if hits:
+            self.hits[path] = hits
+        entry = self.old_entries.get(path)
+        if entry and self.old_hashes.get(path) == digest and entry.get("parsed", True):
+            self.reused += 1
+        else:
+            parse = time.monotonic() < self.deadline
+            entry = codemap.entry_from_text(path, text, parse)
+            self.parsed += parse
+            self.unparsed += not parse
+        self.entries.append(entry)
+        self.lines[path] = entry["lines"]
+
+    def skipped(self) -> list[dict]:
+        return [{"check": "codemap-symbols", "reason": f"profile time budget exceeded; {self.unparsed} files not parsed"}
+                ] if self.unparsed else []
+
+
+def _merge_redactions(hits: dict, lines: dict, secret_findings: list[dict]) -> tuple[dict, list[dict]]:
+    """Return (redactions {path: [lines]}, builtin findings for lines scanners missed), without re-reading files:
+    redacted lines are the built-in hits plus every scanner-flagged line inside the file."""
     flagged: dict[str, set[int]] = {}
     for f in secret_findings:
         if f.get("line"):
             flagged.setdefault(f["path"], set()).update(range(f["line"], (f.get("end_line") or f["line"]) + 1))
     redactions, extra = {}, []
-    for path in files:
-        text = (repo / path).read_text(encoding="utf-8", errors="replace")
-        _, hits = redact_text(text, flagged.get(path))
-        if hits:
-            redactions[path] = sorted(h["line"] for h in hits)
-        for h in hits:
-            if h["line"] not in flagged.get(path, set()):
-                extra.append({"tool": "builtin", "type": "secret", "severity": "high", "path": path,
-                              "line": h["line"], "rule": h["type"], "message": "Possible secret",
-                              "fix": "Remove the secret, rotate it, and load it from the environment."})
+    for path, count in lines.items():
+        own, marked = hits.get(path, []), flagged.get(path, set())
+        lines_out = {h["line"] for h in own} | {i for i in marked if 1 <= i <= count}
+        if lines_out:
+            redactions[path] = sorted(lines_out)
+        extra += [{"tool": "builtin", "type": "secret", "severity": "high", "path": path, "line": h["line"],
+                   "rule": h["type"], "message": "Possible secret",
+                   "fix": "Remove the secret, rotate it, and load it from the environment."}
+                  for h in own if h["line"] not in marked]
     return redactions, extra
 
 
@@ -249,6 +291,7 @@ def _save_scan(pack: Path, manifest: dict, old: dict | None, cmap: dict, prof: d
 
 
 def scan(repo: Path, profile: str = "standard", out: Path | None = None, on_stage=None) -> dict:
+    start = time.monotonic()  # the budget covers the whole call
     repo = Path(repo).resolve()
     prof = profiles.get(profile)
     rev = ingest.revision(repo)  # raises ValueError for a non-git folder
@@ -257,26 +300,18 @@ def scan(repo: Path, profile: str = "standard", out: Path | None = None, on_stag
     # Local only (never written back): lets read_file find the repository.
     jsonio.write_json(pack / "repo_path.json", {"path": str(repo)}, indent=None)
     old = load_json(pack, "manifest.json")
-    start, seconds, skipped = time.monotonic(), prof["budget_seconds"], []
+    seconds, skipped = prof["budget_seconds"], []
 
-    _stage(on_stage, start, seconds, "list", skipped)
-    files, skipped_paths = ingest.list_files(repo, prof)
-    hashes = {f: ingest.sha256(repo / f) for f in files}
+    files_pass, skipped_paths, findings = _scan_files(repo, pack, prof, old, (start, seconds, skipped, on_stage))
     old_hashes = (old or {}).get("files", {})
+    hashes = files_pass.hashes
     changed = {f for f in old_hashes.keys() | hashes.keys() if old_hashes.get(f) != hashes.get(f)}
-
-    findings = []
-    if _stage(on_stage, start, seconds, "security", skipped):
-        listed = set(files) | {s["path"] for s in skipped_paths}
-        findings, skipped_checks = _security(repo, prof["checks"], listed, seconds - _used(start))
-        skipped += skipped_checks
-    if on_stage:  # redaction always runs, whatever the budget: packs must never carry secrets
-        on_stage("redact", "running", _used(start))
-    redactions, builtin = _redact_files(repo, files, [f for f in findings if f["type"] == "secret"])
+    if on_stage:  # stage names keep their order for progress displays; parsing stopped at the deadline
+        on_stage("codemap", "running", _used(start))
+    redactions, builtin = _merge_redactions(files_pass.hits, files_pass.lines,
+                                            [f for f in findings if f["type"] == "secret"])
     findings = security.number(findings + builtin)
-
-    empty = {"modules": [], "files": []}
-    cmap = codemap.build_codemap(repo, files) if _stage(on_stage, start, seconds, "codemap", skipped) else empty
+    cmap = codemap.assemble(files_pass.entries)
     for name, data in (("codemap.json", cmap), ("findings.json", findings)):
         jsonio.write_json(pack / name, data, indent=1)
 
@@ -284,23 +319,45 @@ def scan(repo: Path, profile: str = "standard", out: Path | None = None, on_stag
         "pack_format_version": PACK_FORMAT_VERSION, "ragpack_version": __version__,
         "repo": {"name": repo.name, "path_hash": path_hash(repo)}, "revision": rev,
         "profile": profile, "language": "en", "created_at": now(),
-        "embedding_model": None, "files": hashes, "redactions": redactions, "skipped_checks": skipped,
-        "skipped_paths": skipped_paths, "budget": {"seconds": seconds, "used": 0, "exceeded": False},
+        "embedding_model": (old or {}).get("embedding_model"), "files": hashes, "redactions": redactions,
+        "skipped_checks": list(skipped), "skipped_paths": skipped_paths,
+        "budget": {"seconds": seconds, "used": 0, "exceeded": False},
+        "incremental": {"files_parsed": files_pass.parsed, "files_reused": files_pass.reused,
+                        "chunks_embedded": 0, "chunks_reused": 0},
     }
     _write_fixed_docs(pack, manifest, cmap, findings, skipped)
     _save_scan(pack, manifest, old, cmap, prof, changed)
     if _stage(on_stage, start, seconds, "index", skipped):
         from ragpack import index
-        index.build(pack)
+        index.build(pack, deadline=start + seconds)
     from ragpack import registry
     registry.record(repo, pack, profile, rev["commit"])
-    return _finish(pack, start, seconds, on_stage)
+    return _finish(pack, start, seconds, on_stage, skipped)
 
 
-def _security(repo: Path, checks: list[str], listed: set[str], seconds: float) -> tuple[list, list]:
-    findings, skipped = security.scan(repo, checks, seconds)
-    # Scanners walk the whole folder; keep findings in files git lists (ignored files are noise).
-    findings = [{**f, "message": scrub_paths(f.get("message", ""), repo)} for f in findings if f["path"] in listed]
+def _scan_files(repo: Path, pack: Path, prof: dict, old: dict | None, clock: tuple) -> tuple:
+    """Run the scanners on a background thread while the one file pass runs; both share the deadline.
+
+    Returns (file pass, skipped paths, findings in files git lists)."""
+    start, seconds, skipped, on_stage = clock
+    _stage(on_stage, start, seconds, "list", skipped)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        sec = (pool.submit(_security, repo, prof["checks"], seconds - _used(start))
+               if _stage(on_stage, start, seconds, "security", skipped) else None)
+        if on_stage:  # the file pass redacts and parses; redaction always runs, whatever the budget
+            on_stage("redact", "running", _used(start))
+        files_pass = _FilePass(old, load_json(pack, "codemap.json", {"modules": [], "files": []}), start + seconds)
+        files, skipped_paths = ingest.list_files(repo, prof, files_pass)
+        findings, skipped_checks = sec.result() if sec else ([], [])
+    # Scanners walk the folder; keep findings in files git lists (ignored files are noise).
+    listed = set(files) | {s["path"] for s in skipped_paths}
+    skipped += skipped_checks + files_pass.skipped()
+    return files_pass, skipped_paths, [f for f in findings if f["path"] in listed]
+
+
+def _security(repo: Path, checks: list[str], seconds: float) -> tuple[list, list]:
+    findings, skipped = security.scan(repo, checks, seconds, ignored=ingest.ignored_dirs(repo))
+    findings = [{**f, "message": scrub_paths(f.get("message", ""), repo)} for f in findings]
     # Tool errors often quote absolute paths; packs must never carry them.
     return findings, [{**s, "reason": scrub_paths(s["reason"], repo)} for s in skipped]
 
@@ -315,11 +372,12 @@ def _write_fixed_docs(pack: Path, manifest: dict, cmap: dict, findings: list, sk
                        f"# {title}\n\n{body}")
 
 
-def _finish(pack: Path, start: float, seconds: float, on_stage) -> dict:
+def _finish(pack: Path, start: float, seconds: float, on_stage, skipped: list[dict]) -> dict:
     used = _used(start)
 
     def record_budget(manifest: dict) -> dict:
         manifest["budget"].update(used=used, exceeded=used > seconds)
+        manifest["skipped_checks"] += [s for s in skipped if s not in manifest["skipped_checks"]]  # e.g. index
         return manifest
 
     jsonio.update_json(pack / "manifest.json", record_budget)
