@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-23
 
-**Status**: Draft
+**Status**: Implemented
 
 **Input**: User description: "Make rescans incremental and queries fast: read each file once per scan; reuse code-map entries and embeddings for unchanged files and chunks keyed by sha256; share one deadline across scanners and stages so a profile's time budget holds; keep gitleaks out of ignored folders; cache BM25 tokens in the long-running MCP server; compact MCP JSON output and paginate get_codemap."
 
@@ -156,16 +156,16 @@ Fast queries (US3)
 
 ## Acceptance Criteria
 
-- [ ] AC-1: Rescan after one change parses exactly that file; others are reused (FR-002, FR-004).
-- [ ] AC-2: Only changed chunks are embedded on rescan (FR-003).
-- [ ] AC-3: Each file is read once per scan (FR-001).
-- [ ] AC-4: Incremental and full scans produce the same code map and chunks; 1.1 packs rescan (FR-005, FR-015).
-- [ ] AC-5: Scanners share one deadline and run alongside the file pass; a slow scanner is stopped at it (FR-006, FR-007).
-- [ ] AC-6: Budget exhaustion keeps hashing and redaction, reports unparsed files and skipped stages, and holds the 10% bound (FR-008, FR-009).
-- [ ] AC-7: gitleaks skips git-ignored folders (FR-010).
-- [ ] AC-8: Warm query p95 < 200 ms over 20,000 chunks; cache invalidates on rebuild; same results as uncached (FR-011, FR-012).
-- [ ] AC-9: MCP output is compact and redacted; `get_codemap` pages are complete (FR-013, FR-014).
-- [ ] AC-10: New packs report format `1.2`; older packs load (FR-015).
+- [x] AC-1: Rescan after one change parses exactly that file; others are reused (FR-002, FR-004).
+- [x] AC-2: Only changed chunks are embedded on rescan (FR-003).
+- [x] AC-3: Each file is read once per scan (FR-001).
+- [x] AC-4: Incremental and full scans produce the same code map and chunks; 1.1 packs rescan (FR-005, FR-015).
+- [x] AC-5: Scanners share one deadline and run alongside the file pass; a slow scanner is stopped at it (FR-006, FR-007).
+- [x] AC-6: Budget exhaustion keeps hashing and redaction, reports unparsed files and skipped stages, and holds the 10% bound (FR-008, FR-009).
+- [x] AC-7: gitleaks skips git-ignored folders (FR-010).
+- [x] AC-8: Warm query p95 < 200 ms over 20,000 chunks; cache invalidates on rebuild; same results as uncached (FR-011, FR-012).
+- [x] AC-9: MCP output is compact and redacted; `get_codemap` pages are complete (FR-013, FR-014).
+- [x] AC-10: New packs report format `1.2`; older packs load (FR-015).
 
 ## Assumptions
 
