@@ -39,7 +39,7 @@ def cmd_generate(args):
     pack = resolve_pack(args.pack)
     results = llm.generate(pack, args.provider, args.model)
     index.build(pack)
-    _print(args, results, "\n".join(f"{r['doc_id']}: {'ok' if r['ok'] else r['citation_errors']}"
+    _print(args, results, "\n".join(f"{r['doc_id']}: {'ok' if r['ok'] else r.get('error') or r['citation_errors']}"
                                     for r in results) or "Nothing to write.")
 
 
@@ -71,13 +71,6 @@ def cmd_writeback(args):
     r = write_back(resolve_pack(args.pack), Path(args.repo), args.patch)
     _print(args, r, f"Patch written: {r['patch_path']} ({len(r['files'])} files). "
                     f"Review, then apply with: git apply <patch>")
-
-
-def cmd_list(args):
-    from ragpack.registry import list_packs
-    packs = list_packs()
-    _print(args, packs, "\n".join(f"{p['repo']}  {p['profile']}  {p['documents']}  {p['pack']}"
-                                  for p in packs) or "No packs yet.")
 
 
 def cmd_profiles(args):
@@ -114,7 +107,7 @@ def cmd_clients(args):
 
 def cmd_connect(args):
     from ragpack import clients
-    r = (clients.connect if args.command == "connect" else clients.disconnect)(args.client)
+    r = clients.set_connection(args.client, args.command == "connect")
     _print(args, r, f"{r['client']}: {r['status']}. Restart the client to apply.")
 
 
@@ -132,15 +125,17 @@ def cmd_settings(args):
 
 
 def cmd_show(args):
-    from ragpack.pack import load_json, load_manifest, read_document
+    from ragpack.pack import doc_path, load_json, load_manifest, read_document
     from ragpack.paths import resolve_pack
     pack = resolve_pack(args.pack)
+    manifest = load_manifest(pack)
     docs = {}
-    for d in load_manifest(pack)["documents"]:
-        p = pack / "docs" / f"{d['id']}.md"
-        docs[d["id"]] = {"status": d["status"], **({"meta": read_document(p)[0], "body": read_document(p)[1]}
-                                                   if p.is_file() else {})}
-    _print(args, {"manifest": load_manifest(pack), "documents": docs, "findings": load_json(pack, "findings.json", []),
+    for d in manifest["documents"]:
+        p = doc_path(pack, d["id"])
+        docs[d["id"]] = {"status": d["status"]}
+        if p.is_file():
+            docs[d["id"]]["meta"], docs[d["id"]]["body"] = read_document(p)
+    _print(args, {"manifest": manifest, "documents": docs, "findings": load_json(pack, "findings.json", []),
                   "eval": load_json(pack, "eval/report.json")})
 
 
@@ -200,7 +195,7 @@ def parser() -> argparse.ArgumentParser:
     w.add_argument("repo")
     w.add_argument("--patch", type=Path)
     w.set_defaults(func=cmd_writeback)
-    for name, func in (("list", cmd_list), ("profiles", cmd_profiles), ("mcp", cmd_mcp),
+    for name, func in (("profiles", cmd_profiles), ("mcp", cmd_mcp),
                        ("clients", cmd_clients), ("version", cmd_version)):
         add(name).set_defaults(func=func)
     r = add("repos", help="scanned repositories and their status")

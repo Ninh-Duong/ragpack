@@ -7,7 +7,6 @@ from mcp.server.mcpserver import MCPServer
 
 from ragpack import evaluate, index, writeback
 from ragpack import pack as pk
-from ragpack import profiles as prof
 from ragpack.paths import resolve_pack
 from ragpack.redact import redact_text
 
@@ -28,21 +27,19 @@ def _out(obj) -> str:
 
 
 @server.tool()
-def profiles() -> str:
-    """Scan profiles with their file and size limits, checks and time budgets."""
-    return _out(prof.PROFILES)
-
-
-@server.tool()
 def scan(repo: str, profile: str = "standard") -> str:
-    """Scan a local git repository. Returns the pack location, summary and pending documents with briefs."""
+    """Scan a local git repository. Returns the pack location, summary and pending documents with briefs.
+
+    Profiles: quick (2,000 files, 20 MB, gitleaks only, 60 s); standard, the default (20,000 files, 200 MB,
+    gitleaks + osv-scanner + semgrep, 300 s); deep (100,000 files, 1 GB, all checks, every module, 1200 s).
+    """
     return _out(pk.scan(Path(repo), profile))
 
 
 @server.tool()
 def get_tree(pack: str) -> str:
     """Annotated folder tree of the scanned repository (Markdown)."""
-    return _out(pk.read_document(resolve_pack(pack) / "docs" / "tree.md")[1])
+    return _out(pk.read_document(pk.doc_path(resolve_pack(pack), "tree"))[1])
 
 
 @server.tool()

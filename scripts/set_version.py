@@ -10,36 +10,28 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SEMVER = re.compile(r"^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$")
-# (file, pattern whose group 1 is the version)
-TEXT_FILES = [
+# (file, pattern whose group 1 is the version); the first match in each file is the release version
+FILES = [
     ("pyproject.toml", r'(?m)^version = "([^"]+)"'),
     ("src/ragpack/__init__.py", r'__version__ = "([^"]+)"'),
     ("app/src-tauri/Cargo.toml", r'(?m)^version = "([^"]+)"'),
+    ("app/package.json", r'"version"\s*:\s*"([^"]+)"'),
+    ("app/src-tauri/tauri.conf.json", r'"version"\s*:\s*"([^"]+)"'),
 ]
-JSON_FILES = ["app/package.json", "app/src-tauri/tauri.conf.json"]
 
 
 def current() -> dict[str, str]:
-    found = {}
-    for name, pattern in TEXT_FILES:
-        found[name] = re.search(pattern, (ROOT / name).read_text(encoding="utf-8")).group(1)
-    for name in JSON_FILES:
-        found[name] = json.loads((ROOT / name).read_text(encoding="utf-8"))["version"]
-    return found
+    return {name: re.search(pattern, (ROOT / name).read_text(encoding="utf-8")).group(1) for name, pattern in FILES}
 
 
 def set_version(version: str) -> None:
     if not SEMVER.match(version):
         raise SystemExit(f"not a semantic version: {version}")
-    for name, pattern in TEXT_FILES:
+    for name, pattern in FILES:
         path = ROOT / name
         text = path.read_text(encoding="utf-8")
         m = re.search(pattern, text)
         path.write_text(text[:m.start(1)] + version + text[m.end(1):], encoding="utf-8")
-    for name in JSON_FILES:
-        path = ROOT / name
-        text = path.read_text(encoding="utf-8")
-        path.write_text(re.sub(r'("version"\s*:\s*")[^"]+(")', rf"\g<1>{version}\2", text, count=1), encoding="utf-8")
 
 
 if __name__ == "__main__":

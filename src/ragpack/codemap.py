@@ -47,7 +47,7 @@ def role(path: str) -> str:
         return "config"
     if Path(name).suffix in DOC_EXT or low.startswith("docs/"):
         return "docs"
-    if name in {"makefile", "dockerfile"} or low.startswith((".github/", "scripts/")):
+    if low.startswith((".github/", "scripts/")):
         return "build"
     return "source" if detect_language(path) else "other"
 
