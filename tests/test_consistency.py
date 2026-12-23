@@ -167,3 +167,24 @@ def test_write_doc_during_scan_is_kept(sample_repo, monkeypatch):
     pk.scan(sample_repo, "quick")
     status = {d["id"]: d["status"] for d in pk.load_manifest(pack)["documents"]}
     assert status["overview"] == "written"
+
+
+def test_write_doc_reports_redacted_lines(sample_repo):
+    from conftest import FAKE_AWS_KEY
+    pk.scan(sample_repo, "quick")
+    pack = pack_dir_for(sample_repo)
+    r = pk.write_doc(pack, "overview", "Overview", f"## Keys\n\nKey {FAKE_AWS_KEY} [README.md:1-1].\n\nRun it [Makefile:4-5].")
+    assert r["ok"] and r["redacted_lines"] == 1
+
+
+def test_query_reads_stale_status_from_manifest(sample_repo):
+    pk.scan(sample_repo, "quick")
+    pack = pack_dir_for(sample_repo)
+    pk.write_doc(pack, "ops", "Ops", "## Run\n\nRun with make run [Makefile:4-5].")
+    index.build(pack)
+    with jsonio.locked(pack / "manifest.json"):  # a rescan marked it stale but skipped the index stage
+        man = pk.load_manifest(pack)
+        next(d for d in man["documents"] if d["id"] == "ops")["status"] = "stale"
+        pk.save_manifest(pack, man)
+    hit = next(h for h in index.query(pack, "make run", 5) if h["chunk_id"].startswith("ops#"))
+    assert hit["status"] == "stale"

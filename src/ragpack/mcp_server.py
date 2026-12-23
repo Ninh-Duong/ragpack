@@ -8,7 +8,7 @@ from mcp.server.mcpserver import MCPServer
 from ragpack import evaluate, index, writeback
 from ragpack import pack as pk
 from ragpack.paths import resolve_pack
-from ragpack.redact import redact_text
+from ragpack.redact import redact_value
 
 server = MCPServer(
     "ragpack",
@@ -22,8 +22,8 @@ server = MCPServer(
 
 
 def _out(obj) -> str:
-    text = obj if isinstance(obj, str) else json.dumps(obj, indent=1)
-    return redact_text(text)[0]
+    # Strings are redacted before serialising: JSON escaping would hide the quotes patterns look for.
+    return redact_value(obj) if isinstance(obj, str) else json.dumps(redact_value(obj), indent=1)
 
 
 @server.tool()

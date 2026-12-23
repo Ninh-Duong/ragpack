@@ -8,7 +8,7 @@ from pathlib import Path
 
 from ragpack import __version__, codemap, ingest, jsonio, profiles, security
 from ragpack.paths import pack_dir_for, path_hash
-from ragpack.redact import redact_text, scrub_paths
+from ragpack.redact import lines_of, redact_text, scrub_paths
 
 PACK_FORMAT_VERSION = "1.1"
 MODEL_DOCS = ["overview", "architecture", "usage", "ops"]
@@ -34,7 +34,10 @@ def now() -> str:
 
 
 def load_manifest(pack: Path) -> dict:
-    return json.loads((pack / "manifest.json").read_text(encoding="utf-8"))
+    manifest = jsonio.read_json(pack / "manifest.json")
+    if manifest is None:
+        raise FileNotFoundError(f"no manifest in {pack.name}; run 'ragpack scan' first")
+    return manifest
 
 
 def save_manifest(pack: Path, manifest: dict) -> None:
@@ -150,7 +153,8 @@ def line_counts(pack: Path) -> dict[str, int]:
 def write_doc(pack: Path, doc_id: str, title: str, body: str, writer: dict | None = None) -> dict:
     repo = (load_json(pack, "repo_path.json") or {}).get("path")
     # Agents may paste absolute paths or secrets; neither may reach the pack.
-    body, title = (redact_text(scrub_paths(t, repo))[0] for t in (body, title))
+    (body, hits), (title, title_hits) = (redact_text(scrub_paths(t, repo)) for t in (body, title))
+    redacted = len(hits) + len(title_hits)
     with jsonio.locked(pack / "manifest.json"):  # no concurrent write_doc loses its manifest entry
         manifest = load_manifest(pack)
         entry = next((d for d in manifest["documents"] if d["id"] == doc_id), None)
@@ -165,7 +169,7 @@ def write_doc(pack: Path, doc_id: str, title: str, body: str, writer: dict | Non
         entry.update(status="written", citations=sorted({c.split(":")[0] for c in cites}))
         manifest["writer"] = writer or manifest.get("writer") or {"kind": "agent"}
         save_manifest(pack, manifest)
-    return {"ok": True, "citation_errors": [], "inferred_items": inferred}
+    return {"ok": True, "citation_errors": [], "inferred_items": inferred, "redacted_lines": redacted}
 
 
 # ---------- scan ----------
@@ -233,12 +237,14 @@ def _stage(on_stage, start: float, seconds: float, name: str, skipped: list[dict
     return True
 
 
-def _save_scan(pack: Path, manifest: dict, cmap: dict, prof: dict, changed: set[str]) -> None:
-    """Save under the lock, reading the latest manifest so documents written during the scan are kept."""
+def _save_scan(pack: Path, manifest: dict, old: dict | None, cmap: dict, prof: dict, changed: set[str]) -> None:
+    """Save under the lock; a document written while the scan ran is kept as written (from the new content)."""
     with jsonio.locked(pack / "manifest.json"):
         latest = load_json(pack, "manifest.json")
+        before = {d["id"]: d for d in (old or {}).get("documents", [])}
+        during = {d["id"]: d for d in (latest or {}).get("documents", []) if d != before.get(d["id"])}
         manifest["writer"] = (latest or {}).get("writer", {"kind": "none"})
-        manifest["documents"] = _documents(cmap, prof, latest, changed)
+        manifest["documents"] = [during.get(d["id"], d) for d in _documents(cmap, prof, latest, changed)]
         save_manifest(pack, manifest)
 
 
@@ -282,7 +288,7 @@ def scan(repo: Path, profile: str = "standard", out: Path | None = None, on_stag
         "skipped_paths": skipped_paths, "budget": {"seconds": seconds, "used": 0, "exceeded": False},
     }
     _write_fixed_docs(pack, manifest, cmap, findings, skipped)
-    _save_scan(pack, manifest, cmap, prof, changed)
+    _save_scan(pack, manifest, old, cmap, prof, changed)
     if _stage(on_stage, start, seconds, "index", skipped):
         from ragpack import index
         index.build(pack)
@@ -345,7 +351,7 @@ def read_file(pack: Path, path: str, start: int = 1, end: int | None = None) -> 
     repo = repo_root(pack)
     text = (repo / path).read_text(encoding="utf-8", errors="replace")
     redacted, _ = redact_text(text, set(manifest["redactions"].get(path, [])))
-    lines = redacted.splitlines()
+    lines = [line.rstrip("\r\n") for line in lines_of(redacted)]  # "\n" only: scanner line numbers
     end = min(end or len(lines), start + MAX_READ_LINES - 1, len(lines))
     return "\n".join(f"{i}: {lines[i - 1]}" for i in range(max(start, 1), end + 1))
 

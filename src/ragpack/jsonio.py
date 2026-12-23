@@ -81,21 +81,26 @@ def write_json(path: Path, data, indent: int | None = 2) -> None:
             fh.write(text)
             fh.flush()
             os.fsync(fh.fileno())
-        for attempt in range(5):
-            try:
-                os.replace(tmp, path)
-                return
-            except PermissionError:  # Windows: a reader or antivirus holds the target briefly
-                if attempt == 4:
-                    raise
-                time.sleep(_POLL * (attempt + 1))
+        _retry(lambda: os.replace(tmp, path))
     finally:
         tmp.unlink(missing_ok=True)
 
 
+def _retry(action):
+    """Windows refuses to replace or open a file another handle is replacing; retry until LOCK_TIMEOUT."""
+    deadline = time.monotonic() + LOCK_TIMEOUT
+    while True:
+        try:
+            return action()
+        except PermissionError:
+            if time.monotonic() > deadline:
+                raise
+            time.sleep(_POLL)
+
+
 def read_json(path: Path, default=None):
     path = Path(path)
-    return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else default
+    return _retry(lambda: json.loads(path.read_text(encoding="utf-8"))) if path.is_file() else default
 
 
 def update_json(path: Path, change, default=None, indent: int | None = 2):

@@ -145,8 +145,11 @@ def query(pack: Path, question: str, k: int = 5) -> list[dict]:
         for rank, i in enumerate(ranking[:100]):
             fused[i] = fused.get(i, 0) + 1 / (RRF_K + rank + 1)
     top = sorted(fused, key=fused.get, reverse=True)[:k]
+    # The manifest is the truth: a rescan can mark documents stale without rebuilding the index.
+    stale = {d["id"] for d in (load_json(pack, "manifest.json") or {}).get("documents", []) if d["status"] == "stale"}
     return [{"chunk_id": chunks[i]["id"], "text": chunks[i]["text"], "citations": chunks[i]["citations"],
-             "score": round(fused[i], 5), "status": chunks[i].get("status", "current")}  # 1.0: no status
+             "score": round(fused[i], 5),
+             "status": "stale" if chunks[i]["doc"] in stale else chunks[i].get("status", "current")}
             for i in top]
 
 

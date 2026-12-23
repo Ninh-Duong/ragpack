@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -10,6 +11,8 @@ from ragpack.paths import assets_dir
 
 SEVERITIES = ["critical", "high", "medium", "low", "info"]
 _SEMGREP = {"ERROR": "high", "WARNING": "medium", "INFO": "low"}
+# Semgrep rules that report hard-coded credentials; their lines are redacted like gitleaks findings.
+_SECRET_RULE = re.compile(r"(?i)secrets?\.|hardcoded|hard-coded|-secret|-token|-password|api-key")
 
 
 def tool_path(name: str) -> str | None:
@@ -77,7 +80,7 @@ def run_semgrep(exe: str, repo: Path, timeout: float) -> list[dict]:
         raise RuntimeError("no bundled Semgrep rules")
     data = _run([exe, "scan", "--config", str(rules), "--json", "--metrics", "off", "--quiet",
                  str(repo)], timeout) or {}
-    return [{"tool": "semgrep", "type": "code",
+    return [{"tool": "semgrep", "type": "secret" if _SECRET_RULE.search(r.get("check_id") or "") else "code",
              "severity": _SEMGREP.get(r.get("extra", {}).get("severity", ""), "low"),
              "path": _rel(repo, r.get("path", "")), "line": r.get("start", {}).get("line"),
              "end_line": (r.get("end") or {}).get("line") or r.get("start", {}).get("line"),
