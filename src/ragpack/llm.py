@@ -11,7 +11,7 @@ import urllib.request
 from pathlib import Path
 
 from ragpack import evaluate
-from ragpack.pack import brief, load_json, load_manifest, read_file, write_doc
+from ragpack.pack import load_json, load_manifest, read_file, steered_brief, write_doc
 
 DEFAULT_MODELS = {"claude": "claude-opus-5-5", "ollama": "llama3.1"}
 CONTEXT_CHARS = 60_000
@@ -83,7 +83,7 @@ def _relevant_files(doc_id: str, cmap: dict) -> list[str]:
         from ragpack.pack import module_doc_id
         return [f["path"] for f in files if module_doc_id(module_of(f["path"])) == doc_id]
     want = {"overview": ("docs", "entry"), "architecture": ("entry", "source"),
-            "usage": ("entry", "docs", "source"), "ops": ("config", "build", "docs")}[doc_id]
+            "usage": ("entry", "docs", "source"), "ops": ("config", "build", "docs")}.get(doc_id, ("entry", "docs", "source"))
     picked = [f for f in files if ("entry" in want and f["entry_point"]) or f["role"] in want]
     picked.sort(key=lambda f: (not f["path"].lower().startswith("readme"), not f["entry_point"], f["path"]))
     return [f["path"] for f in picked]
@@ -107,7 +107,7 @@ def generate(pack: Path, provider: str, model: str | None = None, **kw) -> list[
     writer = {"kind": "own-model", "provider": provider, "model": model or DEFAULT_MODELS[provider]}
     results = []
     for d in [d for d in load_manifest(pack)["documents"] if d["status"] in ("pending", "stale")]:
-        prompt = WRITE_PROMPT.format(doc_id=d["id"], brief=brief(d["id"], cmap), modules=modules,
+        prompt = WRITE_PROMPT.format(doc_id=d["id"], brief=steered_brief(d["id"], cmap, pack), modules=modules,
                                      files=_context(pack, _relevant_files(d["id"], cmap)))
         title = d["id"].split("/")[-1].replace("-", " ").capitalize()
         try:
