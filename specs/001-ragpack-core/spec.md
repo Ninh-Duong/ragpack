@@ -196,8 +196,8 @@ The developer asks ragpack to propose the generated docs, `llms.txt` and an agen
 - **FR-009**: System MUST compute chunk embeddings with a local ONNX embedding model on CPU and store vectors as files next to the pack.
 - **FR-010**: System SHOULD regenerate only the sections affected by code changes on a rescan.
 - **FR-011**: System SHOULD generate QA pairs with evidence files from the source code and report a pack quality score based on citation match and a model judge.
-- **FR-012**: System SHOULD write write-back output as a `.patch` file only, with every path under `ragpack/.ai-context/`, and MUST NOT modify the target repository's files or git state.
-- **FR-013**: Pack content MUST be written in English; the manifest records the content language.
+- **FR-012**: System SHOULD write write-back output as a `.patch` file only, with every path under `ragpack/.ai-context/`, and MUST NOT modify the target repository's files or git state. *(Amended by feature 005: an opt-in root pointer adds one line to the repository-root `AGENTS.md` or `CLAUDE.md` in the patch.)*
+- **FR-013**: Pack content MUST be written in English; the manifest records the content language. *(Amended by feature 005: `language` in `ragpack.toml` changes the language model-written documents are asked for; the default stays English.)*
 - **FR-014**: System MUST include an annotated folder tree of the scanned repository: each folder's role, main languages, file count and lines of code, and marked entry points, tests and configuration files.
 - **FR-015**: System MUST let the user choose a scan profile before each scan (at least quick, standard and deep). Each profile defines analysis depth, size limits and a published time budget, and the manifest records the profile used.
 - **FR-016**: Documents MUST include Mermaid diagrams for architecture and main flows where the code map supports them.

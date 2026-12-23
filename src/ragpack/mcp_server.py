@@ -53,9 +53,13 @@ def get_codemap(pack: str, module: str | None = None) -> str:
 
 
 @server.tool()
-def read_file(pack: str, path: str, start: int = 1, end: int | None = None) -> str:
-    """Line-numbered, secret-redacted text of a scanned file (max 400 lines per call)."""
-    return _out(pk.read_file(resolve_pack(pack), path, start, end))
+def read_file(pack: str, path: str, start: int = 1, end: int | None = None, max_tokens: int | None = None) -> str:
+    """Line-numbered, secret-redacted text of a scanned file (max 400 lines per call).
+
+    max_tokens: return whole lines up to this many tokens, then a note with the next start line.
+    """
+    from ragpack.tokens import fit_lines
+    return _out(fit_lines(pk.read_file(resolve_pack(pack), path, start, end), max_tokens))
 
 
 @server.tool()
@@ -80,9 +84,13 @@ def build_index(pack: str) -> str:
 
 
 @server.tool()
-def query(pack: str, question: str, k: int = 5) -> str:
-    """Hybrid keyword and vector search over the pack; returns chunks with citations."""
-    return _out(index.query(resolve_pack(pack), question, k))
+def query(pack: str, question: str, k: int = 5, max_tokens: int | None = None) -> str:
+    """Hybrid keyword and vector search over the pack; returns chunks with citations and token counts.
+
+    max_tokens: keep hits in rank order while their tokens sum to at most this (a first larger hit is cut).
+    """
+    from ragpack.tokens import budget_hits
+    return _out(budget_hits(index.query(resolve_pack(pack), question, k), max_tokens))
 
 
 @server.tool()
@@ -98,9 +106,11 @@ def eval_record(pack: str, verdicts: list[dict]) -> str:
 
 
 @server.tool()
-def write_back(pack: str, repo: str) -> str:
-    """Write a .patch adding the pack under ragpack/.ai-context/ in the repository (nothing is applied)."""
-    return _out(writeback.write_back(resolve_pack(pack), Path(repo)))
+def write_back(pack: str, repo: str, root_pointer: bool = False) -> str:
+    """Write a .patch adding the pack, AGENTS.md, CLAUDE.md, SKILL.md and module rules under ragpack/.ai-context/
+    (nothing is applied). root_pointer=True also adds one line to the repository's root AGENTS.md or CLAUDE.md.
+    """
+    return _out(writeback.write_back(resolve_pack(pack), Path(repo), root_pointer=root_pointer))
 
 
 @server.tool()

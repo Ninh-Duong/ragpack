@@ -10,7 +10,7 @@ from ragpack import __version__, codemap, ingest, jsonio, profiles, security
 from ragpack.paths import pack_dir_for, path_hash
 from ragpack.redact import lines_of, redact_text, scrub_paths
 
-PACK_FORMAT_VERSION = "1.1"
+PACK_FORMAT_VERSION = "1.2"
 MODEL_DOCS = ["overview", "architecture", "usage", "ops"]
 BRIEFS = {
     "overview": "What the repository does, who it is for, its main features and tech stack. "
@@ -56,6 +56,8 @@ def doc_path(pack: Path, doc_id: str) -> Path:
 def write_document(pack: Path, meta: dict, body: str) -> None:
     p = doc_path(pack, meta["id"])
     p.parent.mkdir(parents=True, exist_ok=True)
+    from ragpack import tokens
+    meta = {**meta, "tokens": tokens.count(body.strip())}  # format 1.2: agents see the cost before reading
     p.write_text(f"---\n{json.dumps(meta)}\n---\n{body.strip()}\n", encoding="utf-8")
 
 
@@ -198,10 +200,10 @@ def _redact_files(repo: Path, files: list[str], secret_findings: list[dict]) -> 
     return redactions, extra
 
 
-def _documents(cmap: dict, prof: dict, old: dict | None, changed: set[str]) -> list[dict]:
+def _documents(cmap: dict, prof: dict, old: dict | None, changed: set[str], extra: list[str] = ()) -> list[dict]:
     limit = prof["module_pages"]
     modules = [m for m in cmap["modules"] if m["name"] != "(root)"][:limit]
-    wanted = MODEL_DOCS + [module_doc_id(m["name"]) for m in modules]
+    wanted = MODEL_DOCS + [module_doc_id(m["name"]) for m in modules] + list(extra)  # extra: ragpack.toml pages
     old_docs = {d["id"]: d for d in (old or {}).get("documents", [])}
     stale_modules = {module_doc_id(codemap.module_of(f)) for f in changed}
     docs = [{"id": "tree", "status": "written", "citations": []},
@@ -225,6 +227,12 @@ def brief(doc_id: str, cmap: dict) -> str:
     return BRIEFS["module"].format(name=name, files=", ".join(files))
 
 
+def steered_brief(doc_id: str, cmap: dict, pack: Path) -> str:
+    """brief() with ragpack.toml steering: extra pages, focus, owner instructions and output language."""
+    from ragpack import steering
+    return steering.steered_brief(pack, doc_id, lambda: brief(doc_id, cmap))
+
+
 def _stage(on_stage, start: float, seconds: float, name: str, skipped: list[dict]) -> bool:
     """Report a stage start; return False when the budget of `seconds` since `start` is spent."""
     if _used(start) >= seconds:
@@ -244,7 +252,9 @@ def _save_scan(pack: Path, manifest: dict, old: dict | None, cmap: dict, prof: d
         before = {d["id"]: d for d in (old or {}).get("documents", [])}
         during = {d["id"]: d for d in (latest or {}).get("documents", []) if d != before.get(d["id"])}
         manifest["writer"] = (latest or {}).get("writer", {"kind": "none"})
-        manifest["documents"] = [during.get(d["id"], d) for d in _documents(cmap, prof, latest, changed)]
+        from ragpack import steering
+        pages = steering.page_ids(pack)
+        manifest["documents"] = [during.get(d["id"], d) for d in _documents(cmap, prof, latest, changed, pages)]
         save_manifest(pack, manifest)
 
 
@@ -256,6 +266,8 @@ def scan(repo: Path, profile: str = "standard", out: Path | None = None, on_stag
     pack.mkdir(parents=True, exist_ok=True)
     # Local only (never written back): lets read_file find the repository.
     jsonio.write_json(pack / "repo_path.json", {"path": str(repo)}, indent=None)
+    from ragpack import exports, steering
+    steering.snapshot(repo, pack)  # ragpack.toml, redacted, read by briefs and the own model
     old = load_json(pack, "manifest.json")
     start, seconds, skipped = time.monotonic(), prof["budget_seconds"], []
 
@@ -279,11 +291,12 @@ def scan(repo: Path, profile: str = "standard", out: Path | None = None, on_stag
     cmap = codemap.build_codemap(repo, files) if _stage(on_stage, start, seconds, "codemap", skipped) else empty
     for name, data in (("codemap.json", cmap), ("findings.json", findings)):
         jsonio.write_json(pack / name, data, indent=1)
+    skipped += exports.write_exports(pack, repo, prof["checks"], skipped, seconds - _used(start))  # SARIF, SBOM
 
     manifest = {
         "pack_format_version": PACK_FORMAT_VERSION, "ragpack_version": __version__,
         "repo": {"name": repo.name, "path_hash": path_hash(repo)}, "revision": rev,
-        "profile": profile, "language": "en", "created_at": now(),
+        "profile": profile, "language": steering.language(pack), "created_at": now(),
         "embedding_model": None, "files": hashes, "redactions": redactions, "skipped_checks": skipped,
         "skipped_paths": skipped_paths, "budget": {"seconds": seconds, "used": 0, "exceeded": False},
     }
@@ -333,12 +346,14 @@ def summary(pack: Path) -> dict:
     findings = load_json(pack, "findings.json", [])
     cmap = load_json(pack, "codemap.json", {"modules": [], "files": []})
     todo = [d["id"] for d in manifest["documents"] if d["status"] in ("pending", "stale")]
+    from ragpack import steering
     return {
         "pack": str(pack), "revision": manifest["revision"], "profile": manifest["profile"],
         "files": len(manifest["files"]), "skipped_paths": len(manifest["skipped_paths"]),
         "findings": {s: sum(f["severity"] == s for f in findings) for s in security.SEVERITIES},
         "skipped_checks": manifest["skipped_checks"],
-        "pending": [{"doc_id": d, "brief": brief(d, cmap)} for d in todo],
+        "pending": [{"doc_id": d, "brief": steered_brief(d, cmap, pack)} for d in todo],
+        "steering_warnings": steering.warnings(pack),
         "budget": manifest["budget"],
     }
 
