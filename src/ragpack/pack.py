@@ -234,6 +234,15 @@ def _stage(on_stage, start: float, seconds: float, name: str, skipped: list[dict
     return True
 
 
+def _save_scan(pack: Path, manifest: dict, cmap: dict, prof: dict, changed: set[str]) -> None:
+    """Save under the lock, reading the latest manifest so documents written during the scan are kept."""
+    with jsonio.locked(pack / "manifest.json"):
+        latest = load_json(pack, "manifest.json")
+        manifest["writer"] = (latest or {}).get("writer", {"kind": "none"})
+        manifest["documents"] = _documents(cmap, prof, latest, changed)
+        save_manifest(pack, manifest)
+
+
 def scan(repo: Path, profile: str = "standard", out: Path | None = None, on_stage=None) -> dict:
     repo = Path(repo).resolve()
     prof = profiles.get(profile)
@@ -274,11 +283,7 @@ def scan(repo: Path, profile: str = "standard", out: Path | None = None, on_stag
         "skipped_paths": skipped_paths, "budget": {"seconds": seconds, "used": 0, "exceeded": False},
     }
     _write_fixed_docs(pack, manifest, cmap, findings, skipped)
-    with jsonio.locked(pack / "manifest.json"):
-        latest = load_json(pack, "manifest.json")  # keeps documents an agent wrote while this scan ran
-        manifest["writer"] = (latest or {}).get("writer", {"kind": "none"})
-        manifest["documents"] = _documents(cmap, prof, latest, changed)
-        save_manifest(pack, manifest)
+    _save_scan(pack, manifest, cmap, prof, changed)
     if _stage(on_stage, start, seconds, "index", skipped):
         from ragpack import index
         index.build(pack)
