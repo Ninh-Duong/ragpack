@@ -8,15 +8,15 @@ Format: `[ID] [P?] [Story] Description (files)`. `[P]` = parallel-safe (differen
 
 ## Phase 1: Setup
 
-- [ ] T001 Baseline: `uv sync --extra claude`; `uv run pytest -q` → 37 passed, 2 skipped, 2 failed without the Python parser; 41 passed with it (recorded in research.md R9)
-- [ ] T002 [P] Add ruff to the dev group and `[tool.ruff]` config (line length 120, rules E,F,W,I,B,UP minus noisy ones); run `uv run ruff check --fix`, fix the rest by hand; commit separately (pyproject.toml, src/, tests/, scripts/)
-- [ ] T003 [P] [US5] CI workflow: Windows + Ubuntu, Python 3.11 and 3.13, `uv sync --extra claude`, fetch the Python parser, `uv run ruff check`, `uv run pytest` (.github/workflows/test.yml)
-- [ ] T004 [P] [US5] `needs_python_parser` helper in tests/conftest.py; use it in the two failing tests and the two existing skips (tests/conftest.py, tests/test_index_eval_writeback.py, tests/test_llm_cli.py, tests/test_pack.py)
+- [x] T001 Baseline: `uv sync --extra claude`; `uv run pytest -q` → 37 passed, 2 skipped, 2 failed without the Python parser; 41 passed with it (recorded in research.md R9)
+- [x] T002 [P] Add ruff to the dev group and `[tool.ruff]` config (line length 120, rules E,F,W,I,B,UP minus noisy ones); run `uv run ruff check --fix`, fix the rest by hand; commit separately (pyproject.toml, src/, tests/, scripts/)
+- [x] T003 [P] [US5] CI workflow: Windows + Ubuntu, Python 3.11 and 3.13, `uv sync --extra claude`, fetch the Python parser, `uv run ruff check`, `uv run pytest` (.github/workflows/test.yml)
+- [x] T004 [P] [US5] `needs_python_parser` helper in tests/conftest.py; use it in the two failing tests and the two existing skips (tests/conftest.py, tests/test_index_eval_writeback.py, tests/test_llm_cli.py, tests/test_pack.py)
 
 ## Phase 2: Foundational (blocks US3 and the registry cut)
 
-- [ ] T005 [US3] Tests for atomic locked JSON: concurrent `update_json` from 8 threads keeps all updates; a failed write leaves the old file; lock timeout raises `TimeoutError` naming the file (tests/test_consistency.py)
-- [ ] T006 [US3] `src/ragpack/jsonio.py`: `write_json`, `locked`, `update_json` (stdlib `msvcrt`/`fcntl` + `threading.Lock`, 10 s timeout, `os.replace` retry)
+- [x] T005 [US3] Tests for atomic locked JSON: concurrent `update_json` from 8 threads keeps all updates; a failed write leaves the old file; lock timeout raises `TimeoutError` naming the file (tests/test_consistency.py)
+- [x] T006 [US3] `src/ragpack/jsonio.py`: `write_json`, `locked`, `update_json` (stdlib `msvcrt`/`fcntl` + `threading.Lock`, 10 s timeout, `os.replace` retry)
 
 ## Phase 3: User Story 1 - No secret leaves the machine (P1) — lane A (+ B for pack.py hooks)
 
@@ -74,4 +74,4 @@ Format: `[ID] [P?] [Story] Description (files)`. `[P]` = parallel-safe (differen
 
 ## Notes
 
-- T001 start line count of `src/ragpack/*.py`: recorded at T002 commit.
+- T001 start line count of `src/ragpack/*.py`: 1823 lines (before T002).

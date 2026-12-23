@@ -82,21 +82,16 @@ def test_codemap_roles_and_tree(sample_repo):
     assert "**src/**" in tree and "[src/app/main.py]" in tree and "```mermaid" in tree
 
 
-def test_codemap_symbols_on_worker_threads(sample_repo):
+def test_codemap_symbols_on_worker_threads(sample_repo, python_parser):
     """MCP tools run on worker threads; symbols must still be found there."""
     from concurrent.futures import ThreadPoolExecutor
-    if "python" not in codemap._pack()[1]:
-        pytest.skip("python parser not installed")
     text = (sample_repo / "src/app/main.py").read_text()
     with ThreadPoolExecutor(3) as ex:
         results = list(ex.map(lambda _: codemap.symbols(text, "python"), range(6)))
     assert all(any(s["name"] == "Converter" for s in r) for r in results)
 
 
-def test_codemap_symbols_when_parser_installed(sample_repo):
-    pack, installed = codemap._pack()
-    if "python" not in installed:
-        pytest.skip("python parser not installed")
+def test_codemap_symbols_when_parser_installed(sample_repo, python_parser):
     syms = codemap.symbols((sample_repo / "src/app/main.py").read_text(), "python")
     kinds = {(s["kind"], s["name"]) for s in syms}
     assert ("class", "Converter") in kinds and ("method", "convert") in kinds and ("function", "main") in kinds

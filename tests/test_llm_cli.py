@@ -35,7 +35,7 @@ def test_cli_scan_json_and_errors(sample_repo, tmp_path, capsys):
     assert cli.main(["query", str(tmp_path / "none"), "x"]) == 1
 
 
-def test_cli_query_and_profiles(sample_repo, capsys):
+def test_cli_query_and_profiles(sample_repo, capsys, python_parser):
     cli.main(["scan", str(sample_repo), "--profile", "quick"])
     capsys.readouterr()
     assert cli.main(["query", str(sample_repo), "Converter", "--json"]) == 0
