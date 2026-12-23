@@ -161,6 +161,30 @@ def cmd_open_citation(args):
     _print(args, {"opened": str(target), "line": int(line)}, f"Opened {target}:{line}")
 
 
+def _desktop_commands(add) -> None:
+    """Commands the desktop app calls: repository list, client connections, settings, pack view."""
+    r = add("repos", help="scanned repositories and their status")
+    r.add_argument("--remove", metavar="PATH")
+    r.add_argument("--delete-pack", action="store_true")
+    r.set_defaults(func=cmd_repos)
+    for name in ("connect", "disconnect"):
+        c = add(name, help=f"{name} the ragpack MCP server for an AI client")
+        c.add_argument("client", choices=["claude-code", "claude-desktop", "codex", "antigravity"])
+        c.set_defaults(func=cmd_connect)
+    st = add("settings", help="own-model settings; set-key reads the key from stdin")
+    st.add_argument("action", nargs="?", choices=["show", "set", "set-key", "remove-key"], default="show")
+    st.add_argument("key", nargs="?")
+    st.add_argument("value", nargs="?")
+    st.set_defaults(func=cmd_settings)
+    sh = add("show", help="everything the app needs to display a pack")
+    sh.add_argument("pack")
+    sh.set_defaults(func=cmd_show)
+    oc = add("open-citation", help="open a cited file at its line")
+    oc.add_argument("pack")
+    oc.add_argument("citation")
+    oc.set_defaults(func=cmd_open_citation)
+
+
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="ragpack", description="Scan a repository into a RAG Pack.")
     p.add_argument("--version", action="version", version=__version__)
@@ -198,26 +222,7 @@ def parser() -> argparse.ArgumentParser:
     for name, func in (("profiles", cmd_profiles), ("mcp", cmd_mcp),
                        ("clients", cmd_clients), ("version", cmd_version)):
         add(name).set_defaults(func=func)
-    r = add("repos", help="scanned repositories and their status")
-    r.add_argument("--remove", metavar="PATH")
-    r.add_argument("--delete-pack", action="store_true")
-    r.set_defaults(func=cmd_repos)
-    for name in ("connect", "disconnect"):
-        c = add(name, help=f"{name} the ragpack MCP server for an AI client")
-        c.add_argument("client", choices=["claude-code", "claude-desktop", "codex", "antigravity"])
-        c.set_defaults(func=cmd_connect)
-    st = add("settings", help="own-model settings; set-key reads the key from stdin")
-    st.add_argument("action", nargs="?", choices=["show", "set", "set-key", "remove-key"], default="show")
-    st.add_argument("key", nargs="?")
-    st.add_argument("value", nargs="?")
-    st.set_defaults(func=cmd_settings)
-    sh = add("show", help="everything the app needs to display a pack")
-    sh.add_argument("pack")
-    sh.set_defaults(func=cmd_show)
-    oc = add("open-citation", help="open a cited file at its line")
-    oc.add_argument("pack")
-    oc.add_argument("citation")
-    oc.set_defaults(func=cmd_open_citation)
+    _desktop_commands(add)
     return p
 
 

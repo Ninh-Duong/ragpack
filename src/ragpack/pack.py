@@ -263,8 +263,8 @@ def scan(repo: Path, profile: str = "standard", out: Path | None = None, on_stag
 
     empty = {"modules": [], "files": []}
     cmap = codemap.build_codemap(repo, files) if _stage(on_stage, start, seconds, "codemap", skipped) else empty
-    jsonio.write_json(pack / "codemap.json", cmap, indent=1)
-    jsonio.write_json(pack / "findings.json", findings, indent=1)
+    for name, data in (("codemap.json", cmap), ("findings.json", findings)):
+        jsonio.write_json(pack / name, data, indent=1)
 
     manifest = {
         "pack_format_version": PACK_FORMAT_VERSION, "ragpack_version": __version__,
