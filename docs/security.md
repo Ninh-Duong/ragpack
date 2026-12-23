@@ -6,7 +6,14 @@
 - Secret files by name: `.env`, `.env.*`, `*.pem`, `*.key`, `*.pfx`, `*.p12`, `id_rsa*`, `id_ed25519*`, `*.jks`, `*.keystore`, `credentials.json`, `.npmrc`, `.pypirc`.
 - Secret values. A line holding a secret is replaced by `[REDACTED:<type>]` everywhere ragpack shows file content: `read_file`, prompts to a model, and every MCP result.
 
-Lines are redacted when gitleaks reports them or when a built-in pattern matches (private key headers, AWS, GitHub, Slack, Anthropic and OpenAI token formats, and `password|secret|token|api_key = "<8+ chars>"`). The built-in patterns work even when gitleaks is not installed. Sample credentials are redacted too: ragpack prefers a false positive to a leak.
+Lines are redacted when a scanner reports them or when a built-in pattern matches. The built-in patterns work even when gitleaks is not installed:
+
+- private keys: the whole PEM block, from the `BEGIN … PRIVATE KEY` line to its `END` line (or the end of the file);
+- token formats: AWS, GitHub, Slack, Anthropic, OpenAI, Stripe, Google API keys, npm tokens, JWTs and Azure storage `AccountKey=` values;
+- credentials in URLs (`scheme://user:password@host`);
+- assignments such as `password = "…"`, `password: hunter2hunter2` or `export API_KEY=…` when the value is a literal of 8 or more characters.
+
+Values that only refer to a secret stay readable, because they document configuration: `$VAR`, `${VAR}`, `os.environ[…]`, `os.getenv(…)`, `process.env.X`, `{{ template }}` and function calls. When a scanner reports a range of lines (gitleaks `StartLine`–`EndLine`), every line of the range is redacted. Documents written by an agent or a model through `write_doc` are redacted before they are stored. Sample credentials are redacted too: ragpack prefers a false positive to a leak.
 
 ## No local paths
 
@@ -24,7 +31,7 @@ Binaries are looked up in `assets/bin` first, then on `PATH`. A missing or faili
 
 ## Findings
 
-`findings.json` holds `id, tool, type (secret|dependency|code), severity (critical|high|medium|low|info), path, line, rule, package, version, advisory, message, fix`. Secret findings come from gitleaks' redacted report or the built-in patterns, so they carry location and type only.
+`findings.json` holds `id, tool, type (secret|dependency|code), severity (critical|high|medium|low|info), path, line, end_line, rule, package, version, advisory, message, fix`. Secret findings come from gitleaks' redacted report or the built-in patterns, so they carry location and type only.
 
 ## Models and agents
 
