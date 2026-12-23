@@ -1,0 +1,104 @@
+{
+ "docs": [
+  {
+   "id": "overview",
+   "title": "Overview",
+   "body": "## Purpose\n\nshortlink is a small HTTP service that turns long URLs into short codes and redirects visitors to the original URL [README.md:1-3].\n\n## Stack\n\nTypeScript compiled with the TypeScript compiler and run on Node.js, with no runtime dependencies [package.json:1-14] [tsconfig.json:1-9]."
+  },
+  {
+   "id": "architecture",
+   "title": "Architecture",
+   "body": "## Components\n\n- `src/server.ts` is the entry point: it creates the HTTP server and routes requests in `handle` [src/server.ts:17-35].\n- `LinkStore` in `src/store.ts` keeps links in memory with an expiry time [src/store.ts:9-41].\n- `makeCode` in `src/slug.ts` draws random base62 codes of 7 characters [src/slug.ts:1-10].\n\n## Expiry\n\nEach link expires the configured number of days after it was created; `resolve` ignores expired links and an hourly timer calls `purgeExpired` to delete them [src/store.ts:22-40] [src/server.ts:34-34].\n\n```mermaid\ngraph LR\n  client([client]) --> handle\n  handle --> store[LinkStore]\n  store --> slug[makeCode]\n```"
+  },
+  {
+   "id": "usage",
+   "title": "Usage",
+   "body": "## API\n\n- `POST /links` with a JSON body holding a url field answers 201 with the new code [src/server.ts:18-23] [README.md:16-16].\n- `GET /CODE` redirects with 302 to the stored URL, or answers 404 when the code is unknown or expired [src/server.ts:25-31].\n\n## Rules\n\nOnly http and https URLs can be shortened; `create` throws an error for any other scheme and retries until the code is unused [src/store.ts:14-24]."
+  },
+  {
+   "id": "ops",
+   "title": "Operations",
+   "body": "## Build and run\n\nRun `npm install`, then `npm run build` to compile to dist, then `npm start` [README.md:5-9] [package.json:5-9].\n\n## Configuration\n\n| Variable | Default | Meaning |\n|---|---|---|\n| PORT | 8080 | port the server listens on [src/server.ts:5-5] |\n| LINK_TTL_DAYS | 30 | days before a link expires [src/server.ts:6-7] |\n\n## Test\n\n`npm test` builds the project and runs the Node test runner on the store tests [package.json:8-8] [test/store.test.ts:1-13]."
+  }
+ ],
+ "questions": [
+  {
+   "question": "How do I create a short link through the API?",
+   "evidence": [
+    "src/server.ts",
+    "README.md"
+   ],
+   "answer": [
+    "/links"
+   ]
+  },
+  {
+   "question": "Which port does the server listen on?",
+   "evidence": [
+    "src/server.ts",
+    "README.md"
+   ],
+   "answer": [
+    "8080"
+   ]
+  },
+  {
+   "question": "How long do links stay valid?",
+   "evidence": [
+    "src/store.ts",
+    "src/server.ts",
+    "README.md"
+   ],
+   "answer": [
+    "LINK_TTL_DAYS"
+   ]
+  },
+  {
+   "question": "How are old links cleaned up?",
+   "evidence": [
+    "src/store.ts",
+    "src/server.ts"
+   ],
+   "answer": [
+    "purgeExpired"
+   ]
+  },
+  {
+   "question": "How are the short codes generated?",
+   "evidence": [
+    "src/slug.ts"
+   ],
+   "answer": [
+    "base62"
+   ]
+  },
+  {
+   "question": "What does a visitor get for an unknown code?",
+   "evidence": [
+    "src/server.ts"
+   ],
+   "answer": [
+    "404"
+   ]
+  },
+  {
+   "question": "Which URLs are refused?",
+   "evidence": [
+    "src/store.ts"
+   ],
+   "answer": [
+    "https"
+   ]
+  },
+  {
+   "question": "How do I build and start the service?",
+   "evidence": [
+    "package.json",
+    "README.md"
+   ],
+   "answer": [
+    "npm run build"
+   ]
+  }
+ ]
+}

@@ -1,0 +1,10 @@
+[project]
+name = "tally"
+version = "0.3.0"
+requires-python = ">=3.11"
+
+[project.scripts]
+tally = "tally.cli:main"
+
+[project.optional-dependencies]
+test = ["pytest>=8"]

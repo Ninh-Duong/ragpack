@@ -1,0 +1,103 @@
+{
+ "docs": [
+  {
+   "id": "overview",
+   "title": "Overview",
+   "body": "## Purpose\n\nratelimit is a token bucket rate limiter library for Go programs, with a demo command [README.md:1-3] [go.mod:1-3].\n\n## Features\n\n- A `Bucket` with a capacity and a refill rate in tokens per second [bucket.go:9-22].\n- `Allow` and `AllowN` take tokens without blocking and report success [bucket.go:24-39].\n- The `ratelimit-demo` command sends a burst of requests through a bucket [cmd/ratelimit-demo/main.go:1-20]."
+  },
+  {
+   "id": "architecture",
+   "title": "Architecture",
+   "body": "## Components\n\n- `bucket.go` defines `Bucket`, `NewBucket`, `Allow`, `AllowN` and the private `refill` [bucket.go:1-46].\n- `cmd/ratelimit-demo/main.go` parses flags and prints which requests pass [cmd/ratelimit-demo/main.go:11-20].\n\n## Concurrency and refill\n\nEvery `AllowN` call locks a sync.Mutex, so one bucket can be shared by many goroutines; `refill` adds the tokens earned since the last call, capped at the capacity [bucket.go:30-46].\n\n```mermaid\ngraph LR\n  demo[main] --> NewBucket --> Bucket\n  Bucket --> refill\n```"
+  },
+  {
+   "id": "usage",
+   "title": "Usage",
+   "body": "## Library\n\nCreate a bucket with `NewBucket(capacity, rate)`; it starts full. Call `Allow` for one token or `AllowN` for several; both return false instead of waiting when too few tokens are left [bucket.go:19-39] [README.md:5-10].\n\n## Demo flags\n\nThe demo accepts -capacity (default 5), -rate (default 2 per second) and -requests (default 10) [cmd/ratelimit-demo/main.go:12-15]."
+  },
+  {
+   "id": "ops",
+   "title": "Operations",
+   "body": "## Build\n\n`make build` compiles the demo to bin/ratelimit-demo [Makefile:1-2] [README.md:12-14].\n\n## Test\n\n`make test` runs `go test ./...`; the tests cover an empty bucket and refill after one second [Makefile:4-5] [bucket_test.go]."
+  }
+ ],
+ "questions": [
+  {
+   "question": "How do I create a limiter?",
+   "evidence": [
+    "bucket.go",
+    "README.md"
+   ],
+   "answer": [
+    "NewBucket"
+   ]
+  },
+  {
+   "question": "How do I check whether a request may proceed?",
+   "evidence": [
+    "bucket.go"
+   ],
+   "answer": [
+    "Allow"
+   ]
+  },
+  {
+   "question": "How are tokens replenished over time?",
+   "evidence": [
+    "bucket.go"
+   ],
+   "answer": [
+    "refill"
+   ]
+  },
+  {
+   "question": "Can several requests consume tokens at once?",
+   "evidence": [
+    "bucket.go"
+   ],
+   "answer": [
+    "AllowN"
+   ]
+  },
+  {
+   "question": "Is the bucket safe to use from several goroutines?",
+   "evidence": [
+    "bucket.go"
+   ],
+   "answer": [
+    "mutex"
+   ]
+  },
+  {
+   "question": "How do I run the demo program?",
+   "evidence": [
+    "cmd/ratelimit-demo/main.go",
+    "Makefile"
+   ],
+   "answer": [
+    "ratelimit-demo"
+   ]
+  },
+  {
+   "question": "What flags does the demo accept?",
+   "evidence": [
+    "cmd/ratelimit-demo/main.go"
+   ],
+   "answer": [
+    "capacity",
+    "rate",
+    "requests"
+   ]
+  },
+  {
+   "question": "How are the tests run?",
+   "evidence": [
+    "Makefile",
+    "bucket_test.go"
+   ],
+   "answer": [
+    "go test"
+   ]
+  }
+ ]
+}
