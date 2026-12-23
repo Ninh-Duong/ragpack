@@ -50,3 +50,11 @@ def isolated_home(tmp_path: Path, monkeypatch) -> Path:
     import ragpack.security
     monkeypatch.setattr(ragpack.security.shutil, "which", lambda name: None)  # no real scanners
     return home
+
+
+@pytest.fixture
+def python_parser() -> None:
+    """Skip a test that needs symbols when the Python tree-sitter parser is not installed."""
+    from ragpack import codemap
+    if "python" not in codemap._pack()[1]:
+        pytest.skip("python parser not installed")

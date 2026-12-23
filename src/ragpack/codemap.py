@@ -6,6 +6,7 @@ from collections import defaultdict
 from pathlib import Path
 
 from ragpack.paths import assets_dir
+from ragpack.redact import redact_text
 
 ENTRY_NAMES = {"main.py", "__main__.py", "cli.py", "app.py", "manage.py", "main.go", "main.rs",
                "index.js", "index.ts", "main.ts", "server.js", "program.cs", "main.java"}
@@ -47,7 +48,7 @@ def role(path: str) -> str:
         return "config"
     if Path(name).suffix in DOC_EXT or low.startswith("docs/"):
         return "docs"
-    if name in {"makefile", "dockerfile"} or low.startswith((".github/", "scripts/")):
+    if low.startswith((".github/", "scripts/")):
         return "build"
     return "source" if detect_language(path) else "other"
 
@@ -89,7 +90,7 @@ def file_entry(repo: Path, path: str) -> dict:
     text = (repo / path).read_text(encoding="utf-8", errors="replace")
     lang = detect_language(path)
     name = path.rsplit("/", 1)[-1].lower()
-    return {"path": path, "language": lang, "summary": first_comment(text),
+    return {"path": path, "language": lang, "summary": first_comment(redact_text(text[:2000])[0]),
             "lines": text.count("\n") + (not text.endswith("\n") and bool(text)),
             "role": role(path), "entry_point": name in ENTRY_NAMES or "__name__ == '__main__'" in text
             or '__name__ == "__main__"' in text, "symbols": symbols(text, lang)}

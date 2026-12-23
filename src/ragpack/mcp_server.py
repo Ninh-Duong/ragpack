@@ -5,9 +5,10 @@ from pathlib import Path
 
 from mcp.server.mcpserver import MCPServer
 
-from ragpack import evaluate, index, pack as pk, profiles as prof, writeback
-from ragpack.paths import data_dir, resolve_pack
-from ragpack.redact import redact_text
+from ragpack import evaluate, index, writeback
+from ragpack import pack as pk
+from ragpack.paths import resolve_pack
+from ragpack.redact import redact_value
 
 server = MCPServer(
     "ragpack",
@@ -21,26 +22,24 @@ server = MCPServer(
 
 
 def _out(obj) -> str:
-    text = obj if isinstance(obj, str) else json.dumps(obj, indent=1)
-    return redact_text(text)[0]
-
-
-@server.tool()
-def profiles() -> str:
-    """Scan profiles with their file and size limits, checks and time budgets."""
-    return _out(prof.PROFILES)
+    # Strings are redacted before serialising: JSON escaping would hide the quotes patterns look for.
+    return redact_value(obj) if isinstance(obj, str) else json.dumps(redact_value(obj), indent=1)
 
 
 @server.tool()
 def scan(repo: str, profile: str = "standard") -> str:
-    """Scan a local git repository. Returns the pack location, summary and pending documents with briefs."""
+    """Scan a local git repository. Returns the pack location, summary and pending documents with briefs.
+
+    Profiles: quick (2,000 files, 20 MB, gitleaks only, 60 s); standard, the default (20,000 files, 200 MB,
+    gitleaks + osv-scanner + semgrep, 300 s); deep (100,000 files, 1 GB, all checks, every module, 1200 s).
+    """
     return _out(pk.scan(Path(repo), profile))
 
 
 @server.tool()
 def get_tree(pack: str) -> str:
     """Annotated folder tree of the scanned repository (Markdown)."""
-    return _out(pk.read_document(resolve_pack(pack) / "docs" / "tree.md")[1])
+    return _out(pk.read_document(pk.doc_path(resolve_pack(pack), "tree"))[1])
 
 
 @server.tool()
@@ -107,19 +106,8 @@ def write_back(pack: str, repo: str) -> str:
 @server.tool()
 def list_packs() -> str:
     """Packs in the data directory with revision, profile and document status."""
-    return _out(_list_packs())
-
-
-def _list_packs() -> list[dict]:
-    out = []
-    for m in sorted((data_dir() / "packs").glob("*/manifest.json")):
-        man = json.loads(m.read_text(encoding="utf-8"))
-        status = {}
-        for d in man["documents"]:
-            status[d["status"]] = status.get(d["status"], 0) + 1
-        out.append({"pack": str(m.parent), "repo": man["repo"]["name"], "revision": man["revision"],
-                    "profile": man["profile"], "documents": status})
-    return out
+    from ragpack import registry
+    return _out(registry.list_packs())
 
 
 def main() -> None:

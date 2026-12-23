@@ -5,10 +5,15 @@
 ```sh
 uv sync                     # runtime + dev dependencies
 uv sync --extra claude      # optional: Claude support for `ragpack generate` / `ragpack eval`
+uv run ruff check           # lint (rules and line length in pyproject.toml)
 uv run pytest               # offline tests; scanners, embeddings and models are mocked
 ```
 
-For `--provider claude`, sign in with `ant auth login` or set `ANTHROPIC_API_KEY`. The default model is `claude-opus-5-5` with server-side refusal fallback enabled; pass `--model` to change it. For `--provider ollama`, run Ollama locally.
+Tests that need the Python tree-sitter parser skip when it is not installed. To run them, fetch the parser once into the default cache: `uv run python -c "import tree_sitter_language_pack as t; t.pack_with_config(None).download(['python'])"`.
+
+CI (`.github/workflows/test.yml`) runs ruff and pytest on Windows and Ubuntu with Python 3.11 and 3.13 for every push and pull request.
+
+For `--provider claude`, sign in with `ant auth login` or set `ANTHROPIC_API_KEY`. The default model is `claude-opus-5-5` with server-side refusal fallback enabled; pass `--model` to change it. Responses are streamed; a document whose answer stops at the output token limit, or that the model refuses, is reported with an `error` and not saved, and `generate` goes on with the next document. For `--provider ollama`, run Ollama locally; ragpack asks for a context window sized to the prompt (8,192 to 32,768 tokens), because Ollama's small default would silently cut the prompt.
 
 ## Assets (build time only)
 

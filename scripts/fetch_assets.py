@@ -77,6 +77,7 @@ def semgrep_rules() -> None:
 
 def model() -> None:
     from fastembed import TextEmbedding
+
     from ragpack.index import EMBED_MODEL
     TextEmbedding(EMBED_MODEL, cache_dir=str(ASSETS / "models"))
     print(f"  model {EMBED_MODEL} cached")

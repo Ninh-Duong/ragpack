@@ -5,12 +5,13 @@ Everything sent to a model is read with read_file, so it is already secret-redac
 """
 
 import json
+import math
 import re
 import urllib.request
 from pathlib import Path
 
 from ragpack import evaluate
-from ragpack.pack import (brief, load_json, load_manifest, read_file, write_doc)
+from ragpack.pack import brief, load_json, load_manifest, read_file, write_doc
 
 DEFAULT_MODELS = {"claude": "claude-opus-5-5", "ollama": "llama3.1"}
 CONTEXT_CHARS = 60_000
@@ -39,11 +40,17 @@ def complete(prompt: str, provider: str, model: str | None = None, api_key: str 
         return _claude(prompt, model, api_key)
     if provider == "ollama":
         body = json.dumps({"model": model, "stream": False,
-                           "messages": [{"role": "user", "content": prompt}]}).encode()
+                           "messages": [{"role": "user", "content": prompt}],
+                           "options": {"num_ctx": ollama_context(prompt)}}).encode()
         req = urllib.request.Request(f"{ollama_url}/api/chat", body, {"Content-Type": "application/json"})
         with urllib.request.urlopen(req, timeout=600) as r:
             return json.loads(r.read())["message"]["content"]
     raise ValueError(f"unknown provider {provider!r}")
+
+
+def ollama_context(prompt: str) -> int:
+    """Context window for Ollama: ~3 chars per token plus 4,096 for the answer, in [8192, 32768]."""
+    return min(32768, max(8192, math.ceil((len(prompt) / 3 + 4096) / 1024) * 1024))
 
 
 def _claude(prompt: str, model: str, api_key: str | None) -> str:
@@ -55,14 +62,17 @@ def _claude(prompt: str, model: str, api_key: str | None) -> str:
         from ragpack.settings import api_key as stored_key
         api_key = stored_key()  # key saved by the desktop app; else the SDK's own resolution
     client = anthropic.Anthropic(api_key=api_key) if api_key else anthropic.Anthropic()
-    response = client.beta.messages.create(
+    with client.beta.messages.stream(
         model=model, max_tokens=16000,
         betas=["server-side-fallback-2026-07-01"], fallbacks="default",
         output_config={"effort": "high"},
         messages=[{"role": "user", "content": prompt}],
-    )
+    ) as stream:
+        response = stream.get_final_message()
     if response.stop_reason == "refusal":
         raise RuntimeError("the model declined this request")
+    if response.stop_reason == "max_tokens":
+        raise RuntimeError("the model stopped at the output token limit; the answer would be incomplete")
     return "".join(b.text for b in response.content if b.type == "text")
 
 
@@ -100,11 +110,13 @@ def generate(pack: Path, provider: str, model: str | None = None, **kw) -> list[
         prompt = WRITE_PROMPT.format(doc_id=d["id"], brief=brief(d["id"], cmap), modules=modules,
                                      files=_context(pack, _relevant_files(d["id"], cmap)))
         title = d["id"].split("/")[-1].replace("-", " ").capitalize()
-        body = complete(prompt, provider, model, **kw)
-        result = write_doc(pack, d["id"], title, body, writer)
-        if not result["ok"]:
-            fix = f"{prompt}\n\nYour previous answer had invalid citations: {result['citation_errors']}. Rewrite it."
-            result = write_doc(pack, d["id"], title, complete(fix, provider, model, **kw), writer)
+        try:
+            result = write_doc(pack, d["id"], title, complete(prompt, provider, model, **kw), writer)
+            if not result["ok"]:
+                fix = f"{prompt}\n\nYour previous answer had invalid citations: {result['citation_errors']}. Rewrite it."
+                result = write_doc(pack, d["id"], title, complete(fix, provider, model, **kw), writer)
+        except RuntimeError as e:  # refusal, output token limit, missing SDK: report and go on
+            result = {"ok": False, "citation_errors": [], "inferred_items": 0, "error": str(e)}
         results.append({"doc_id": d["id"], **result})
     return results
 
@@ -123,11 +135,22 @@ Retrieved context:
 Does the retrieved context support the reference answer? Reply with one word: supported or unsupported."""
 
 
+def _questions(reply: str) -> list:
+    match = re.search(r"\[.*\]", reply, re.S)
+    try:
+        items = json.loads(match.group(0)) if match else None
+    except json.JSONDecodeError:
+        items = None
+    if not isinstance(items, list):
+        raise ValueError("model reply was not a JSON array of questions")
+    return items
+
+
 def evaluate_with_model(pack: Path, provider: str, n: int = 20, model: str | None = None, **kw) -> dict:
     cmap = load_json(pack, "codemap.json")
     paths = [f["path"] for f in cmap["files"] if f["role"] in ("source", "config", "docs")]
     reply = complete(QUESTION_PROMPT.format(n=n, files=_context(pack, paths)), provider, model, **kw)
-    items = json.loads(re.search(r"\[.*\]", reply, re.S).group(0))[:n]
+    items = _questions(reply)[:n]
     checked = evaluate.eval_check(pack, items)
     verdicts = []
     for i, it in enumerate(checked):

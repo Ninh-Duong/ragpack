@@ -1,4 +1,4 @@
-import { run, runWithInput } from "../sidecar";
+import { run } from "../sidecar";
 import { announce, errorBox, esc } from "../ui";
 
 interface Settings { provider: string; model: string; ollama_url: string; api_key_set: boolean; theme: string }
@@ -60,7 +60,7 @@ export async function renderSettings(main: HTMLElement): Promise<void> {
       await run(["settings", "set", "ollama_url", $<HTMLInputElement>("#ollama").value.trim()]);
       const key = $<HTMLInputElement>("#key").value;
       let note = "";
-      if (key) note = ` Key ending in ${(await runWithInput<{ last4: string }>(["settings", "set-key"], key)).last4} saved.`;
+      if (key) note = ` Key ending in ${(await run<{ last4: string }>(["settings", "set-key"], key)).last4} saved.`;
       $("#ollama-err").innerHTML = "";
       if (provider === "ollama") {
         const err = await checkOllama($<HTMLInputElement>("#ollama").value.trim());

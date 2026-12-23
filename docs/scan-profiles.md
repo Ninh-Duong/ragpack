@@ -12,4 +12,4 @@ Choose a profile before each scan (`--profile`, or the `profile` argument of the
 - Single files over 1 MB, binary files and secret files are always skipped.
 - When the budget runs out, the remaining stages are listed in `manifest.skipped_checks` with "profile time budget exceeded" and `manifest.budget.exceeded` is true.
 
-`ragpack profiles` prints the same table from the code (`src/ragpack/profiles.py`).
+`ragpack profiles` prints the same table from the code (`src/ragpack/profiles.py`); the MCP `scan` tool description summarises it for agents.

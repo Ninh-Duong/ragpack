@@ -4,9 +4,11 @@ import hashlib
 import json
 import shutil
 import subprocess
-from datetime import datetime, timezone
+from collections import Counter
 from pathlib import Path
 
+from ragpack import jsonio
+from ragpack.pack import now
 from ragpack.paths import data_dir
 
 
@@ -15,12 +17,12 @@ def _file() -> Path:
 
 
 def load() -> list[dict]:
-    return json.loads(_file().read_text(encoding="utf-8")) if _file().is_file() else []
+    return jsonio.read_json(_file(), [])
 
 
-def _save(entries: list[dict]) -> None:
-    _file().parent.mkdir(parents=True, exist_ok=True)
-    _file().write_text(json.dumps(entries, indent=1), encoding="utf-8")
+def _update(change) -> list[dict]:
+    """Locked read-modify-write of repos.json, so concurrent scans keep every entry."""
+    return jsonio.update_json(_file(), change, default=[], indent=1)
 
 
 def fingerprint(repo: Path) -> str | None:
@@ -36,11 +38,9 @@ def fingerprint(repo: Path) -> str | None:
 
 def record(repo: Path, pack: Path, profile: str, revision: str | None) -> None:
     repo = repo.resolve()
-    entries = [e for e in load() if e["path"] != str(repo)]
-    entries.append({"path": str(repo), "name": repo.name, "pack": str(pack), "profile": profile,
-                    "last_scan": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-                    "revision": revision, "fingerprint": fingerprint(repo)})
-    _save(entries)
+    entry = {"path": str(repo), "name": repo.name, "pack": str(pack), "profile": profile,
+             "last_scan": now(), "revision": revision, "fingerprint": fingerprint(repo)}
+    _update(lambda entries: [e for e in entries if e["path"] != str(repo)] + [entry])
 
 
 def status(entry: dict) -> str:
@@ -54,13 +54,29 @@ def list_repos() -> list[dict]:
     return [{**e, "status": status(e)} for e in load()]
 
 
+def list_packs() -> list[dict]:
+    """Packs in the data directory with revision, profile and document status counts."""
+    out = []
+    for m in sorted((data_dir() / "packs").glob("*/manifest.json")):
+        man = json.loads(m.read_text(encoding="utf-8"))
+        status = dict(Counter(d["status"] for d in man["documents"]))
+        out.append({"pack": str(m.parent), "repo": man["repo"]["name"], "revision": man["revision"],
+                    "profile": man["profile"], "documents": status})
+    return out
+
+
 def remove(path: str, delete_pack: bool = False) -> dict:
     target = str(Path(path).resolve())
-    entries = load()
-    entry = next((e for e in entries if e["path"] == target), None)
-    if entry is None:
-        raise ValueError(f"{path} is not in the repository list")
-    _save([e for e in entries if e is not entry])
+    found: list[dict] = []
+
+    def drop(entries: list[dict]) -> list[dict]:
+        found.extend(e for e in entries if e["path"] == target)
+        if not found:
+            raise ValueError(f"{path} is not in the repository list")  # nothing is written
+        return [e for e in entries if e["path"] != target]
+
+    _update(drop)
+    entry = found[0]
     if delete_pack:
         shutil.rmtree(entry["pack"], ignore_errors=True)
     return {"removed": True, "pack_deleted": delete_pack}

@@ -6,7 +6,8 @@ import subprocess
 from pathlib import Path
 
 SECRET_FILES = [".env", ".env.*", "*.pem", "*.key", "*.pfx", "*.p12", "id_rsa*", "id_ed25519*",
-                "*.jks", "*.keystore", "credentials.json", ".npmrc", ".pypirc"]
+                "*.jks", "*.keystore", "credentials.json", ".npmrc", ".pypirc", ".git-credentials", ".netrc",
+                ".dockercfg", "*.tfvars", "*.tfstate", "*.tfstate.*", "kubeconfig"]
 MAX_FILE_BYTES = 1024**2
 
 

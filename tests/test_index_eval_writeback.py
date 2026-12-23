@@ -3,7 +3,8 @@ import time
 
 import numpy as np
 
-from ragpack import evaluate, index, pack as pk, writeback
+from ragpack import evaluate, index, writeback
+from ragpack import pack as pk
 from ragpack.paths import pack_dir_for
 
 
@@ -17,7 +18,7 @@ def _written_pack(repo):
     return pack
 
 
-def test_query_finds_ops_and_symbols(sample_repo):
+def test_query_finds_ops_and_symbols(sample_repo, python_parser):
     pack = _written_pack(sample_repo)
     top = [h["chunk_id"] for h in index.query(pack, "how do I run this project?", 3)]
     assert "ops#run" in top

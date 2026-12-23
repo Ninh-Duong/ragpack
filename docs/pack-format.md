@@ -1,4 +1,4 @@
-# Pack format (version 1.0)
+# Pack format (version 1.1)
 
 A pack is a folder, by default `<data dir>/packs/<repo>-<hash>/` (`%LOCALAPPDATA%\ragpack-data` on Windows, `~/.local/share/ragpack` elsewhere, `RAGPACK_HOME` overrides).
 
@@ -29,11 +29,18 @@ Run the project with `make run` [Makefile:4-5].
 ```
 
 - Citation: `[path:start-end]` or `[path]`. `write_doc` rejects a citation to a file that was not scanned or to lines outside the file.
-- A paragraph or list item with no citation is prefixed `*(inferred)*`.
-- Document status: `pending` → `written` → `stale` (a cited file changed on rescan) → `written`.
+- Bracketed text is a citation candidate only when it contains `/` or ends with a file extension that starts with a letter; version-like text such as `[3.11]` or `[v1.0]` is not checked.
+- A paragraph, list item or table data row with no citation is labeled `*(inferred)*`.
+- Document status: `pending` → `written` → `stale` → `written`. A document goes stale on rescan when a file it cites, or for `modules/<name>` a file of that module, was changed, added or removed.
+- `manifest.json` and the repository list are written atomically (temporary file, then replace) under a `.lock` file, so parallel agents and rescans never lose a document.
 
 ## Chunks
 
-`{"id": "ops#run", "doc": "ops", "section": "Run", "text": "...", "citations": ["Makefile:4-5"], "symbols": [], "language": "en"}`. Document sections are split at `##`; each scanned file also gets a chunk with its summary and symbols.
+`{"id": "ops#run", "doc": "ops", "section": "Run", "text": "...", "citations": ["Makefile:4-5"], "symbols": [], "language": "en", "status": "current"}`. `status` is `stale` for chunks of a stale document. Document sections are split at `##`; each scanned file also gets a chunk with its summary and symbols.
+
+## Versions
+
+- **1.1**: chunk `status`, finding `end_line`, citation candidates, table-row labels, atomic locked writes. 1.0 packs still load: a chunk without `status` is `current`, a finding without `end_line` covers one line.
+- **1.0**: first format.
 
 Full field list: [specs/001-ragpack-core/data-model.md](../specs/001-ragpack-core/data-model.md).

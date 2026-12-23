@@ -1,10 +1,10 @@
 """Write-back as a .patch: every path under ragpack/.ai-context/; the target is never touched."""
 
 import difflib
-import json
 from pathlib import Path
 
-from ragpack.redact import scrub_paths
+from ragpack.pack import repo_root
+from ragpack.redact import redact_text, scrub_paths
 
 PREFIX = "ragpack/.ai-context"
 LOCAL_ONLY = {"repo_path.json", "vectors.npy"}  # machine-specific or binary
@@ -22,16 +22,15 @@ This repository has a ragpack knowledge pack in `ragpack/.ai-context/`.
 
 
 def pack_files(pack: Path) -> dict[str, str]:
-    repo = json.loads((pack / "repo_path.json").read_text(encoding="utf-8"))["path"] \
-        if (pack / "repo_path.json").is_file() else None
+    repo = str(repo_root(pack)) if (pack / "repo_path.json").is_file() else None
     files = {}
     for p in sorted(pack.rglob("*")):
         rel = p.relative_to(pack).as_posix()
-        if p.is_file() and rel not in LOCAL_ONLY and not rel.startswith("eval/draft"):
-            # Last guard: nothing written into the target repository may name a local absolute path.
-            files[f"{PREFIX}/{rel}"] = scrub_paths(p.read_text(encoding="utf-8"), repo)
+        if p.is_file() and rel not in LOCAL_ONLY and not rel.startswith("eval/draft") and not rel.endswith((".lock", ".tmp")):
+            # Last guard: nothing written into the target repository may name a local path or hold a secret.
+            files[f"{PREFIX}/{rel}"] = redact_text(scrub_paths(p.read_text(encoding="utf-8"), repo))[0]
     files[f"{PREFIX}/AGENTS.md"] = GUIDE
-    files[f"{PREFIX}/CLAUDE.md"] = GUIDE
+    files[f"{PREFIX}/CLAUDE.md"] = "@AGENTS.md\n"  # Claude Code imports the guide
     return files
 
 

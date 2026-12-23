@@ -23,20 +23,19 @@ sequenceDiagram
 
 | Tool | Purpose |
 |---|---|
-| `profiles()` | limits and budgets of each profile |
-| `scan(repo, profile="standard")` | deterministic scan; returns pending documents with a brief each |
+| `scan(repo, profile="standard")` | deterministic scan (`quick`, `standard` or `deep`, see [scan-profiles.md](scan-profiles.md)); returns pending documents with a brief each |
 | `get_tree(pack)` | annotated folder tree |
 | `get_codemap(pack, module=None)` | modules, or files and symbols of one module |
 | `read_file(pack, path, start=1, end=None)` | redacted, numbered lines (max 400 per call) |
 | `get_findings(pack, min_severity="low")` | security findings |
-| `write_doc(pack, doc_id, title, body)` | save a document; returns `citation_errors` and `inferred_items` |
+| `write_doc(pack, doc_id, title, body)` | save a document (secret-redacted); returns `citation_errors` and `inferred_items` |
 
 ## Using a pack
 
 | Tool | Purpose |
 |---|---|
 | `build_index(pack)` | rebuild chunks, embeddings, `llms.txt` |
-| `query(pack, question, k=5)` | hybrid search; chunks with citations |
+| `query(pack, question, k=5)` | hybrid search; chunks with citations and `status` (`current` or `stale`: verify stale hits with `read_file`) |
 | `eval_check(pack, items)` / `eval_record(pack, verdicts)` | self-evaluation, see [evaluation.md](evaluation.md) |
 | `write_back(pack, repo)` | `.patch` under `ragpack/.ai-context/`, see [write-back.md](write-back.md) |
 | `list_packs()` | packs in the data directory |
