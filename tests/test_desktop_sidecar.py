@@ -2,6 +2,7 @@ import json
 import sys
 import tomllib
 import types
+from pathlib import Path
 
 import pytest
 
@@ -27,7 +28,7 @@ def test_registry_status_and_remove(sample_repo):
     pack = entry["pack"]
     assert registry.remove(str(sample_repo)) == {"removed": True, "pack_deleted": False}
     assert registry.list_repos() == []
-    assert __import__("pathlib").Path(pack).is_dir()  # pack kept unless delete_pack
+    assert Path(pack).is_dir()  # pack kept unless delete_pack
 
 
 def test_registry_missing(sample_repo):
@@ -41,28 +42,28 @@ def test_registry_missing(sample_repo):
 def test_connect_json_keeps_other_servers(home):
     cfg = home / ".claude.json"
     cfg.write_text(json.dumps({"mcpServers": {"other": {"command": "x"}}, "theme": "dark"}))
-    r = clients.connect("claude-code")
+    r = clients.set_connection("claude-code", True)
     data = json.loads(cfg.read_text())
     assert data["mcpServers"]["other"] == {"command": "x"} and data["theme"] == "dark"
     assert data["mcpServers"]["ragpack"]["args"][-1] == "mcp" and r["backup"]
     assert clients.status("claude-code")["status"] == "connected"
-    clients.disconnect("claude-code")
+    clients.set_connection("claude-code", False)
     assert json.loads(cfg.read_text())["mcpServers"] == {"other": {"command": "x"}}
 
 
 def test_connect_toml_and_not_found(home):
     assert clients.status("codex")["status"] == "not-found"
     with pytest.raises(ValueError):
-        clients.connect("codex")
+        clients.set_connection("codex", True)
     cfg = home / ".codex" / "config.toml"
     cfg.parent.mkdir()
     cfg.write_text('model = "x"\n\n[mcp_servers.other]\ncommand = "y"\n')
-    clients.connect("codex")
-    clients.connect("codex")  # idempotent
+    clients.set_connection("codex", True)
+    clients.set_connection("codex", True)  # idempotent
     data = tomllib.loads(cfg.read_text())
     assert data["model"] == "x" and data["mcp_servers"]["other"]["command"] == "y"
     assert data["mcp_servers"]["ragpack"]["args"][-1] == "mcp"
-    clients.disconnect("codex")
+    clients.set_connection("codex", False)
     assert "ragpack" not in tomllib.loads(cfg.read_text())["mcp_servers"]
 
 
@@ -71,7 +72,7 @@ def test_invalid_config_unchanged(home):
     cfg.parent.mkdir(parents=True)
     cfg.write_text("{not json")
     with pytest.raises(ValueError, match="nothing was changed"):
-        clients.connect("claude-desktop")
+        clients.set_connection("claude-desktop", True)
     assert cfg.read_text() == "{not json"
 
 

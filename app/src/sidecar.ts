@@ -9,28 +9,24 @@ async function sidecarEnv(): Promise<Record<string, string>> {
   return env;
 }
 
-export async function run<T>(args: string[]): Promise<T> {
-  const out = await Command.create("ragpack", [...args, "--json"], { env: await sidecarEnv() }).execute();
-  let data: any = {};
-  try {
-    data = out.stdout.trim() ? JSON.parse(out.stdout) : {};
-  } catch {
-    throw new Error(out.stderr.trim() || "ragpack returned unreadable output");
-  }
-  if (out.code !== 0) throw new Error(data.error ?? (out.stderr.trim() || "ragpack failed"));
-  return data as T;
-}
-
-export async function runWithInput<T>(args: string[], input: string): Promise<T> {
+/** Runs one command; `input`, when given, is written to its stdin as one line (e.g. an API key). */
+export async function run<T>(args: string[], input?: string): Promise<T> {
   const cmd = Command.create("ragpack", [...args, "--json"], { env: await sidecarEnv() });
   let stdout = "";
-  cmd.stdout.on("data", (line) => (stdout += line));
+  let stderr = "";
+  cmd.stdout.on("data", (line) => (stdout += line + "\n"));
+  cmd.stderr.on("data", (line) => (stderr += line + "\n"));
   const done = new Promise<number>((resolve) => cmd.on("close", (e) => resolve(e.code ?? 1)));
   const child = await cmd.spawn();
-  await child.write(input + "\n");
+  if (input !== undefined) await child.write(input + "\n");
   const code = await done;
-  const data = stdout.trim() ? JSON.parse(stdout) : {};
-  if (code !== 0) throw new Error(data.error ?? "ragpack failed");
+  let data: any = {};
+  try {
+    data = stdout.trim() ? JSON.parse(stdout) : {};
+  } catch {
+    throw new Error(stderr.trim() || "ragpack returned unreadable output");
+  }
+  if (code !== 0) throw new Error(data.error ?? (stderr.trim() || "ragpack failed"));
   return data as T;
 }
 

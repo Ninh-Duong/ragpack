@@ -1791,6 +1791,8 @@ dependencies = [
     { name = "fastembed" },
     { name = "keyring" },
     { name = "mcp" },
+    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
+    { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
     { name = "tree-sitter-language-pack" },
 ]
 
@@ -1808,11 +1810,12 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "anthropic", marker = "extra == 'claude'", specifier = ">=1.0" },
+    { name = "anthropic", marker = "extra == 'claude'", specifier = ">=2.22" },
     { name = "fastembed", specifier = ">=0.7" },
     { name = "keyring", specifier = ">=25" },
-    { name = "mcp", specifier = ">=1.20" },
-    { name = "tree-sitter-language-pack", specifier = ">=0.13" },
+    { name = "mcp", specifier = ">=2.0" },
+    { name = "numpy", specifier = ">=1.26" },
+    { name = "tree-sitter-language-pack", specifier = ">=2.0" },
 ]
 provides-extras = ["claude"]
 

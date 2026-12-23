@@ -8,15 +8,11 @@ import sys
 import tomllib
 from pathlib import Path
 
-
-def _appdata() -> Path:
-    return Path(os.environ.get("APPDATA", Path.home() / "AppData" / "Roaming"))
-
-
 # Locations documented by each client; re-check when a client changes them.
 CLIENTS = {
     "claude-code": lambda: Path.home() / ".claude.json",
-    "claude-desktop": lambda: _appdata() / "Claude" / "claude_desktop_config.json",
+    "claude-desktop": lambda: Path(os.environ.get("APPDATA", Path.home() / "AppData" / "Roaming"))
+    / "Claude" / "claude_desktop_config.json",
     "codex": lambda: Path.home() / ".codex" / "config.toml",
     # Antigravity reads ~/.gemini/config/mcp_config.json (verified 2026-12-18; the file under
     # ~/.gemini/antigravity/ is not the one its MCP Servers panel loads).
@@ -68,21 +64,22 @@ def _toml_without(text: str) -> str:
     return re.sub(r"(?ms)^\[mcp_servers\.ragpack\]\s*\n.*?(?=^\[|\Z)", "", text).rstrip() + "\n"
 
 
-def _write(client: str, connect: bool) -> dict:
+def set_connection(client: str, on: bool) -> dict:
+    """Add (on) or remove the ragpack entry; other entries and settings are kept, a backup is made."""
     path = _path(client)
     if not _installed(client, path):
         raise ValueError(f"{client} is not installed (no {path.parent})")
     text, data = _read(path)
     if path.suffix == ".toml":
         new = _toml_without(text)
-        if connect:
+        if on:
             cmd, args = server_command()
             new += f"\n[mcp_servers.ragpack]\ncommand = {json.dumps(cmd)}\nargs = {json.dumps(args)}\n"
         tomllib.loads(new)  # never write an invalid file
     else:
         servers = data.setdefault("mcpServers", {})
         servers.pop("ragpack", None)
-        if connect:
+        if on:
             cmd, args = server_command()
             servers["ragpack"] = {"type": "stdio", "command": cmd, "args": args} if client == "claude-code" \
                 else {"command": cmd, "args": args}
@@ -93,16 +90,8 @@ def _write(client: str, connect: bool) -> dict:
         shutil.copy2(path, backup)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(new, encoding="utf-8")
-    return {"client": client, "status": "connected" if connect else "not-connected",
+    return {"client": client, "status": "connected" if on else "not-connected",
             "backup": str(backup) if backup else None, "restart_needed": True}
-
-
-def connect(client: str) -> dict:
-    return _write(client, True)
-
-
-def disconnect(client: str) -> dict:
-    return _write(client, False)
 
 
 def list_clients() -> list[dict]:
