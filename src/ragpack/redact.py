@@ -39,7 +39,7 @@ _ASSIGN = re.compile(
 _REFERENCE = re.compile(
     r"^(?:\$\w+|\$\{[^}]*\}|\{\{.*\}\}|%\(\w+\)s|%\w+%|<[\w-]+>"
     r"|.*(?:os\.environ|os\.getenv|process\.env|getenv\().*"
-    r"|\d+|[a-z]+"  # numbers and plain lowercase words (max_tokens=16000, "password: required")
+    r"|\d+,?|[a-z]+,?"  # numbers and plain lowercase words (max_tokens=16000, "password: required", "tokens: capacity,")
     r"|[A-Za-z_]\w*(?:\.\w+)*\(.*|[A-Za-z_]\w*(?:\.\w+)+,?|[A-Za-z_][\w.]*\[.*)$")
 
 

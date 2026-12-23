@@ -65,6 +65,7 @@ REFERENCES = [
     "max_tokens=16000000",
     "SECRET_KEY: required for production sessions [src/settings.py:3-4]",
     "- Password: optional",
+    "    tokens: capacity,",
 ]
 
 
