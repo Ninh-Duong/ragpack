@@ -5,6 +5,7 @@ import threading
 from collections import defaultdict
 from pathlib import Path
 
+from ragpack import graph
 from ragpack.paths import assets_dir
 from ragpack.redact import redact_text
 
@@ -63,21 +64,26 @@ def _flatten(items, out, parent=None):
         _flatten(it.children, out, it.name)
 
 
-def symbols(text: str, language: str | None) -> list[dict]:
-    """Classes, functions and methods; empty when no parser is installed for the language."""
+def parse_source(text: str, language: str | None) -> tuple[list[dict], list[str]]:
+    """(symbols, import names) from one parse; both empty when no parser is installed for the language."""
     pack, installed = _pack()
     if not language or language not in installed:
-        return []
+        return [], []
     # ponytail: the custom-cache Pack is the native object and needs the native config class;
     # revisit if tree-sitter-language-pack exposes a public converter.
     from tree_sitter_language_pack import _native
     try:
         result = pack.process(text, _native.ProcessConfig(language=language))
     except Exception:
-        return []
+        return [], []
     out: list[dict] = []
     _flatten(result.structure, out)
-    return [s for s in out if s["name"]]
+    return [s for s in out if s["name"]], graph.import_names([i.source for i in result.imports], language)
+
+
+def symbols(text: str, language: str | None) -> list[dict]:
+    """Classes, functions and methods; empty when no parser is installed for the language."""
+    return parse_source(text, language)[0]
 
 
 def first_comment(text: str) -> str:
@@ -91,13 +97,16 @@ def file_entry(repo: Path, path: str) -> dict:
 
 
 def entry_from_text(path: str, text: str, parse: bool = True) -> dict:
-    """Code-map entry of one file; with parse=False symbols are skipped and the entry says so (`parsed: false`)."""
+    """Code-map entry of one file; with parse=False symbols are skipped and the entry says so (`parsed: false`).
+
+    `import_names` are the module names the file imports, as written; `assemble` resolves them to `imports`."""
     lang = detect_language(path)
     name = path.rsplit("/", 1)[-1].lower()
+    syms, names = parse_source(text, lang) if parse else ([], [])
     entry = {"path": path, "language": lang, "summary": first_comment(redact_text(text[:2000])[0]),
              "lines": text.count("\n") + (not text.endswith("\n") and bool(text)),
              "role": role(path), "entry_point": name in ENTRY_NAMES or "__name__ == '__main__'" in text
-             or '__name__ == "__main__"' in text, "symbols": symbols(text, lang) if parse else []}
+             or '__name__ == "__main__"' in text, "symbols": syms, "import_names": names}
     if not parse:
         entry["parsed"] = False
     return entry
@@ -152,7 +161,7 @@ def render_tree(codemap: dict) -> str:
     for i, m in enumerate(codemap["modules"]):
         lines.append(f'  repo --> m{i}["{m["name"]}<br/>{m["files"]} files, {m["lines"]} lines"]')
     lines += ["```", ""]
-    return "\n".join(lines)
+    return "\n".join(lines + graph.render_dependencies(codemap))
 
 
 def build_codemap(repo: Path, files: list[str]) -> dict:
@@ -160,7 +169,8 @@ def build_codemap(repo: Path, files: list[str]) -> dict:
 
 
 def assemble(entries: list[dict]) -> dict:
-    """The code map from file entries: modules sorted by size, then the entries themselves."""
+    """The code map from file entries: imports resolved to files, modules sorted by size, then the entries."""
+    graph.resolve(entries)
     groups = defaultdict(list)
     for e in entries:
         groups[module_of(e["path"])].append(e)
@@ -170,6 +180,7 @@ def assemble(entries: list[dict]) -> dict:
         "languages": sorted({e["language"] for e in es if e["language"]}),
         "entry_points": [e["path"] for e in es if e["entry_point"]],
         "has_tests": any(e["role"] == "test" for e in es),
+        "depends_on": sorted({module_of(t) for e in es for t in e["imports"]} - {name}),
     } for name, es in groups.items()]
     modules.sort(key=lambda m: -m["lines"])
     return {"modules": modules, "files": entries}

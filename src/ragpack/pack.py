@@ -12,7 +12,7 @@ from ragpack import __version__, codemap, ingest, jsonio, profiles, security
 from ragpack.paths import pack_dir_for, path_hash
 from ragpack.redact import lines_of, redact_text, scrub_paths
 
-PACK_FORMAT_VERSION = "1.2"
+PACK_FORMAT_VERSION = "1.3"
 MODEL_DOCS = ["overview", "architecture", "usage", "ops"]
 BRIEFS = {
     "overview": "What the repository does, who it is for, its main features and tech stack. "

@@ -9,7 +9,7 @@ flowchart TD
   L --> S[security, on a background thread: gitleaks without ignored folders, OSV-scanner, Semgrep]
   FP --> X[redact: merge scanner lines + built-in hits]
   S --> X
-  X --> C[codemap: modules from file entries]
+  X --> C[codemap: modules from file entries; imports resolved to files, module depends_on]
   C --> F[fixed docs: tree.md, security.md]
   F --> I[index: chunks, BM25, embeddings, llms.txt]
   I --> P[(RAG Pack)]
@@ -22,6 +22,8 @@ flowchart TD
   P --> Q[query: MCP or CLI]
   P --> E[self-evaluation]
   P --> W[write-back .patch]
+  G[git diff + untracked] --> IM[impact: modules, documents, importers]
+  P --> IM
 ```
 
 ## Scan speed and the time budget
@@ -30,6 +32,12 @@ flowchart TD
 - After the deadline, files are still hashed and redacted (packs never carry secrets), but symbols are no longer parsed, the index stage is skipped and embedding stops between batches. Each cut is listed in `manifest.skipped_checks`.
 - Rescans reuse the code-map entries of files whose sha256 did not change and the vectors of unchanged chunk text, so their cost follows what changed (see [pack-format.md](pack-format.md#incremental-rescans)).
 
+## Code graph
+
+- Each parsed file's import statements come from the same tree-sitter parse as its symbols (`codemap.parse_source`). `graph.resolve` maps them to repository files when the code map is assembled; modules get `depends_on`.
+- `graph.pagerank` ranks files over the import graph (standard-library power iteration, ties in path order). The own model picks context files by this rank after the README and entry points; `tree.md` shows the module dependency graph and the most imported files.
+- `impact` (CLI and MCP) runs `git diff --name-only` against a base revision in the pack's repository and reports the changed files, their modules, the documents to review and the files that import them.
+
 ## Modules
 
 | Module | Role |
@@ -37,7 +45,9 @@ flowchart TD
 | `ingest.py` | file listing, exclusions, revision, hashes |
 | `redact.py` | line-level secret redaction |
 | `security.py` | runs scanners, normalizes findings, renders `security.md` |
-| `codemap.py` | languages, roles, symbols, modules, annotated folder tree |
+| `codemap.py` | languages, roles, symbols and imports (one parse), modules, annotated folder tree |
+| `graph.py` | import names, resolution to files, PageRank, module dependency diagram |
+| `impact.py` | git changes → modules, documents, importers |
 | `pack.py` | pack format, citation check, `write_doc`, scan pipeline, `read_file` |
 | `index.py` | chunks, embeddings, hybrid search, `llms.txt` |
 | `evaluate.py` | `eval_check`, `eval_record` |

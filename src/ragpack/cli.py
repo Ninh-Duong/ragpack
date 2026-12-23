@@ -97,6 +97,15 @@ def cmd_query(args):
                                    for h in hits) or "No results.")
 
 
+def cmd_impact(args):
+    from ragpack.impact import impact
+    from ragpack.paths import resolve_pack
+    r = impact(resolve_pack(args.pack), args.base)
+    _print(args, r, f"Changed against {r['base']}: {', '.join(r['changed']) or 'nothing'}\n"
+                    f"Modules: {', '.join(r['modules']) or 'none'}\nDocuments: {', '.join(r['documents']) or 'none'}\n"
+                    f"Importers: {', '.join(r['importers']) or 'none'}")
+
+
 def cmd_eval(args):
     from ragpack import llm
     from ragpack.paths import resolve_pack
@@ -258,6 +267,10 @@ def parser() -> argparse.ArgumentParser:
     q.add_argument("-k", type=int, default=5)
     q.add_argument("--max-tokens", type=int, help="return hits whose tokens sum to at most this")
     q.set_defaults(func=cmd_query)
+    im = add("impact", help="changed files and the modules, documents and importers they affect")
+    im.add_argument("pack")
+    im.add_argument("--base", help="git revision to compare the working tree with (default HEAD)")
+    im.set_defaults(func=cmd_impact)
     w = add("writeback", help="write a .patch adding the pack to the repository")
     w.add_argument("pack")
     w.add_argument("repo")
