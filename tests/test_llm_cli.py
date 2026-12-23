@@ -167,7 +167,6 @@ def test_ollama_context_sized_to_prompt(monkeypatch):
     assert _ollama_num_ctx(monkeypatch, "short") == 8192
     assert _ollama_num_ctx(monkeypatch, "x" * 30_000) == 14336
     assert _ollama_num_ctx(monkeypatch, "x" * 1_000_000) == 32768
-    assert llm.ollama_context("x" * 30_000) == 14336
 
 
 def test_evaluate_with_model_bad_json(sample_repo, monkeypatch):

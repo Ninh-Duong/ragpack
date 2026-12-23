@@ -77,16 +77,12 @@ def run_semgrep(exe: str, repo: Path, timeout: float) -> list[dict]:
         raise RuntimeError("no bundled Semgrep rules")
     data = _run([exe, "scan", "--config", str(rules), "--json", "--metrics", "off", "--quiet",
                  str(repo)], timeout) or {}
-    out = []
-    for r in data.get("results", []):
-        line = r.get("start", {}).get("line")
-        out.append({"tool": "semgrep", "type": "code",
-                    "severity": _SEMGREP.get(r.get("extra", {}).get("severity", ""), "low"),
-                    "path": _rel(repo, r.get("path", "")), "line": line,
-                    "end_line": (r.get("end") or {}).get("line") or line,
-                    "rule": r.get("check_id"), "message": r.get("extra", {}).get("message", ""),
-                    "fix": "See the rule documentation."})
-    return out
+    return [{"tool": "semgrep", "type": "code",
+             "severity": _SEMGREP.get(r.get("extra", {}).get("severity", ""), "low"),
+             "path": _rel(repo, r.get("path", "")), "line": r.get("start", {}).get("line"),
+             "end_line": (r.get("end") or {}).get("line") or r.get("start", {}).get("line"),
+             "rule": r.get("check_id"), "message": r.get("extra", {}).get("message", ""),
+             "fix": "See the rule documentation."} for r in data.get("results", [])]
 
 
 RUNNERS = {"gitleaks": run_gitleaks, "osv-scanner": run_osv, "semgrep": run_semgrep}
@@ -115,9 +111,7 @@ def number(findings: list[dict]) -> list[dict]:
 
 
 def _cite(f: dict) -> str:
-    if not f.get("line"):
-        return f"[{f['path']}]"
-    return f"[{f['path']}:{f['line']}-{f.get('end_line') or f['line']}]"
+    return f"[{f['path']}:{f['line']}-{f.get('end_line') or f['line']}]" if f.get("line") else f"[{f['path']}]"
 
 
 def render_security(findings: list[dict], skipped: list[dict]) -> str:

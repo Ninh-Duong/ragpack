@@ -4,6 +4,7 @@ import hashlib
 import json
 import shutil
 import subprocess
+from collections import Counter
 from pathlib import Path
 
 from ragpack import jsonio
@@ -17,10 +18,6 @@ def _file() -> Path:
 
 def load() -> list[dict]:
     return jsonio.read_json(_file(), [])
-
-
-def _save(entries: list[dict]) -> None:
-    jsonio.write_json(_file(), entries, indent=1)
 
 
 def _update(change) -> list[dict]:
@@ -62,9 +59,7 @@ def list_packs() -> list[dict]:
     out = []
     for m in sorted((data_dir() / "packs").glob("*/manifest.json")):
         man = json.loads(m.read_text(encoding="utf-8"))
-        status: dict[str, int] = {}
-        for d in man["documents"]:
-            status[d["status"]] = status.get(d["status"], 0) + 1
+        status = dict(Counter(d["status"] for d in man["documents"]))
         out.append({"pack": str(m.parent), "repo": man["repo"]["name"], "revision": man["revision"],
                     "profile": man["profile"], "documents": status})
     return out

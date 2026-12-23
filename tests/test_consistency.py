@@ -155,8 +155,6 @@ def test_format_1_0_chunk_reads_current(tmp_path):
 
 
 def test_write_doc_during_scan_is_kept(sample_repo, monkeypatch):
-    from ragpack import pack as pk
-    from ragpack.paths import pack_dir_for
     pk.scan(sample_repo, "quick")
     pack = pack_dir_for(sample_repo)
     real = pk._write_fixed_docs

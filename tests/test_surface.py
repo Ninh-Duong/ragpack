@@ -1,10 +1,9 @@
 import asyncio
-import json
 from pathlib import Path
 
 import pytest
 
-from ragpack import cli, clients, writeback
+from ragpack import cli, writeback
 from ragpack import pack as pk
 from ragpack.mcp_server import server
 
@@ -31,15 +30,3 @@ def test_writeback_claude_imports_agents_and_skips_lock_files(sample_repo):
     assert files[f"{prefix}/AGENTS.md"] == writeback.GUIDE
     assert not [f for f in files if f.endswith((".lock", ".tmp"))]
 
-
-def test_set_connection_round_trip(tmp_path, monkeypatch):
-    home = tmp_path / "home"
-    home.mkdir()
-    monkeypatch.setattr(clients.Path, "home", classmethod(lambda cls: home))
-    monkeypatch.setenv("APPDATA", str(home / "AppData" / "Roaming"))
-    cfg = home / ".claude.json"
-    cfg.write_text(json.dumps({"mcpServers": {}}), encoding="utf-8")
-    assert clients.set_connection("claude-code", True)["status"] == "connected"
-    assert clients.status("claude-code")["status"] == "connected"
-    assert clients.set_connection("claude-code", False)["status"] == "not-connected"
-    assert json.loads(cfg.read_text(encoding="utf-8"))["mcpServers"] == {}

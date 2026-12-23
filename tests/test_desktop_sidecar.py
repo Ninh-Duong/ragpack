@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from ragpack import clients, registry, settings
+from ragpack import clients, jsonio, registry, settings
 from ragpack import pack as pk
 
 
@@ -35,7 +35,7 @@ def test_registry_missing(sample_repo):
     pk.scan(sample_repo, "quick")
     entries = registry.load()
     entries[0]["path"] = str(sample_repo.parent / "gone")
-    registry._save(entries)
+    jsonio.write_json(registry._file(), entries, indent=1)
     assert registry.list_repos()[0]["status"] == "missing"
 
 

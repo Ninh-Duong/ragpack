@@ -43,8 +43,7 @@ def save_manifest(pack: Path, manifest: dict) -> None:
 
 
 def load_json(pack: Path, name: str, default=None):
-    p = pack / name
-    return json.loads(p.read_text(encoding="utf-8")) if p.is_file() else default
+    return jsonio.read_json(pack / name, default)
 
 
 def doc_path(pack: Path, doc_id: str) -> Path:
