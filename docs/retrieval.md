@@ -8,4 +8,9 @@
 - **Fusion**: reciprocal rank fusion of the two rankings (k = 60).
 - **Freshness**: each hit carries `status`. A hit from a document that went stale on rescan (a cited file, or a file of its module, was changed, added or removed) is `stale`; everything else is `current`.
 
+## Speed
+
+- **Embedding reuse**: building the index keeps the vector of every chunk whose text (by sha256) is in the previous index of the same model, and embeds only new text, in batches of 256. During a scan, embedding stops between batches when the profile budget runs out; vector search is then listed as skipped ("profile time budget exceeded") until the next index build.
+- **Query cache**: the first query of a pack in a process loads the chunks, builds BM25 postings (term → chunks) and normalises the vectors; later queries reuse them and score only chunks that contain a query term. The cache is rebuilt when `chunks.jsonl` or `vectors.npy` changes (modification time or size); the stale status is re-read when `manifest.json` changes. Up to 8 packs stay cached. The long-running MCP server benefits most: warm queries over 20,000 chunks answer in a few milliseconds keyword-only, well under 200 ms with vector search (see `specs/004-incremental-scan/research.md`).
+
 Run `ragpack index <pack>` (or `build_index`) after writing documents; `scan` and `generate` do it for you.

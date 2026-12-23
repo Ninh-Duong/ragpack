@@ -1,10 +1,10 @@
-# Pack format (version 1.1)
+# Pack format (version 1.2)
 
 A pack is a folder, by default `<data dir>/packs/<repo>-<hash>/` (`%LOCALAPPDATA%\ragpack-data` on Windows, `~/.local/share/ragpack` elsewhere, `RAGPACK_HOME` overrides).
 
 ```text
-manifest.json     revision, profile, writer, files (sha256), redactions, skipped checks/paths, documents, budget
-codemap.json      modules and files: language, role, lines, entry point, summary, symbols
+manifest.json     revision, profile, writer, files (sha256), redactions, skipped checks/paths, documents, budget, incremental
+codemap.json      modules and files: language, role, lines, entry point, summary, symbols (parsed: false when skipped)
 findings.json     security findings (never secret values)
 docs/             overview, architecture, usage, ops, security, tree, modules/<name>
 chunks.jsonl      one retrievable chunk per line
@@ -38,8 +38,15 @@ Run the project with `make run` [Makefile:4-5].
 
 `{"id": "ops#run", "doc": "ops", "section": "Run", "text": "...", "citations": ["Makefile:4-5"], "symbols": [], "language": "en", "status": "current"}`. `status` is `stale` for chunks of a stale document. Document sections are split at `##`; each scanned file also gets a chunk with its summary and symbols.
 
+## Incremental rescans
+
+- `manifest.incremental` counts the work of the last scan: `files_parsed`, `files_reused` (code-map entries kept because the file's sha256 did not change), `chunks_embedded` and `chunks_reused` (vectors kept because the chunk text's sha256 did not change).
+- Reuse needs a previous pack of the same format and ragpack version; any other pack is rescanned in full. Delete the pack folder to force a full scan.
+- A code-map file with `parsed: false` had its symbols skipped because the time budget ran out; the next scan parses it.
+
 ## Versions
 
+- **1.2**: `manifest.incremental`, code-map `parsed: false`; `embedding_model` is carried over by a scan that skips the index stage. 1.0 and 1.1 packs still load and are rescanned in full.
 - **1.1**: chunk `status`, finding `end_line`, citation candidates, table-row labels, atomic locked writes. 1.0 packs still load: a chunk without `status` is `current`, a finding without `end_line` covers one line.
 - **1.0**: first format.
 

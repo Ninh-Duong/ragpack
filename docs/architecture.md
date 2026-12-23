@@ -5,9 +5,11 @@ ragpack turns a local git repository into a RAG Pack. Deterministic work runs in
 ```mermaid
 flowchart TD
   R[Local git repository] --> L[ingest: git ls-files, skip ignored, secret and binary files, profile limits]
-  L --> S[security: gitleaks, OSV-scanner, Semgrep]
-  S --> X[redact: scanner lines + built-in patterns]
-  X --> C[codemap: tree-sitter symbols, roles, entry points, modules]
+  L --> FP[file pass: read each file once; sha256, binary check, built-in redaction hits, code-map entry; reuse unchanged entries]
+  L --> S[security, on a background thread: gitleaks without ignored folders, OSV-scanner, Semgrep]
+  FP --> X[redact: merge scanner lines + built-in hits]
+  S --> X
+  X --> C[codemap: modules from file entries]
   C --> F[fixed docs: tree.md, security.md]
   F --> I[index: chunks, BM25, embeddings, llms.txt]
   I --> P[(RAG Pack)]
@@ -21,6 +23,12 @@ flowchart TD
   P --> E[self-evaluation]
   P --> W[write-back .patch]
 ```
+
+## Scan speed and the time budget
+
+- One deadline (start + profile budget) covers every stage. Scanners run on a background thread during the file pass; each gets only the time left and is stopped at the deadline.
+- After the deadline, files are still hashed and redacted (packs never carry secrets), but symbols are no longer parsed, the index stage is skipped and embedding stops between batches. Each cut is listed in `manifest.skipped_checks`.
+- Rescans reuse the code-map entries of files whose sha256 did not change and the vectors of unchanged chunk text, so their cost follows what changed (see [pack-format.md](pack-format.md#incremental-rescans)).
 
 ## Modules
 
