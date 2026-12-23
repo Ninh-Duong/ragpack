@@ -15,29 +15,67 @@ def _print(args, data, text: str | None = None) -> None:
         print(text)
 
 
+def _model_args(args) -> tuple[str, str | None, dict]:
+    """Provider, model and client options: CLI flags first, then the saved settings."""
+    from ragpack import settings
+    saved = settings.load()
+    configured = saved["provider"] if saved["provider"] != "none" else None
+    provider = getattr(args, "provider", None) or configured or "claude"
+    model = getattr(args, "model", None) or (saved["model"] if provider == configured else None) or None
+    return provider, model, {"ollama_url": getattr(args, "ollama_url", None) or saved["ollama_url"]}
+
+
+def _write_docs(args, s: dict, progress, start: float) -> None:
+    """With an own model configured, write the pending documents; model errors stay per document."""
+    import time
+
+    from ragpack import index, llm, settings
+    if args.no_generate or settings.load()["provider"] == "none":
+        return
+    progress("write docs", "running", round(time.monotonic() - start, 1))
+    provider, model, kw = _model_args(argparse.Namespace())
+    pack = Path(s["pack"])
+    try:
+        s["documents"] = llm.generate(pack, provider, model, **kw)
+    except Exception as e:  # noqa: BLE001 - e.g. an API error: the deterministic pack stands
+        s["documents"] = [{"doc_id": p["doc_id"], "ok": False, "error": f"{type(e).__name__}: {e}"}
+                          for p in s["pending"]]
+    written = {r["doc_id"] for r in s["documents"] if r["ok"]}
+    s["pending"] = [p for p in s["pending"] if p["doc_id"] not in written]
+    if written:
+        index.build(pack)
+
+
 def cmd_scan(args):
+    import time
+
     from ragpack.pack import scan
 
     def progress(stage, status, elapsed):
         if args.progress:
             print(json.dumps({"stage": stage, "status": status, "elapsed": elapsed}), flush=True)
 
+    start = time.monotonic()
     s = scan(Path(args.repo), args.profile, args.out, progress)
+    _write_docs(args, s, progress, start)
     if args.progress:  # one JSON object per line, so the app can stream it
         print(json.dumps(s), flush=True)
         return
     pending = ", ".join(p["doc_id"] for p in s["pending"]) or "none"
+    docs = "".join(f"\nDocument {r['doc_id']}: {'written' if r['ok'] else r.get('error') or r['citation_errors']}"
+                   for r in s.get("documents", []))
     skipped = ", ".join(c["check"] for c in s["skipped_checks"]) or "none"
     _print(args, s, f"Pack: {s['pack']}\nFiles: {s['files']} (skipped {s['skipped_paths']})\n"
                     f"Findings: {s['findings']}\nSkipped checks: {skipped}\nPending documents: {pending}\n"
-                    f"Time: {s['budget']['used']}s of {s['budget']['seconds']}s")
+                    f"Time: {s['budget']['used']}s of {s['budget']['seconds']}s{docs}")
 
 
 def cmd_generate(args):
     from ragpack import index, llm
     from ragpack.paths import resolve_pack
     pack = resolve_pack(args.pack)
-    results = llm.generate(pack, args.provider, args.model)
+    provider, model, kw = _model_args(args)
+    results = llm.generate(pack, provider, model, **kw)
     index.build(pack)
     _print(args, results, "\n".join(f"{r['doc_id']}: {'ok' if r['ok'] else r.get('error') or r['citation_errors']}"
                                     for r in results) or "Nothing to write.")
@@ -61,7 +99,8 @@ def cmd_query(args):
 def cmd_eval(args):
     from ragpack import llm
     from ragpack.paths import resolve_pack
-    r = llm.evaluate_with_model(resolve_pack(args.pack), args.provider, args.questions, args.model)
+    provider, model, kw = _model_args(args)
+    r = llm.evaluate_with_model(resolve_pack(args.pack), provider, args.questions, model, **kw)
     _print(args, r, f"Score {r['score']}: {r['supported']} of {r['total']} supported")
 
 
@@ -197,13 +236,15 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--profile", default="standard", choices=["quick", "standard", "deep"])
     s.add_argument("--out", type=Path)
     s.add_argument("--progress", action="store_true", help="print one JSON line per stage")
+    s.add_argument("--no-generate", action="store_true", help="do not write documents with the own model")
     s.set_defaults(func=cmd_scan)
     for name, func, help_ in (("generate", cmd_generate, "write pending documents with your own model"),
                               ("eval", cmd_eval, "self-evaluation with your own model")):
         g = add(name, help=help_)
         g.add_argument("pack")
-        g.add_argument("--provider", default="claude", choices=["claude", "ollama"])
-        g.add_argument("--model")
+        g.add_argument("--provider", choices=["claude", "ollama"], help="default: settings, else claude")
+        g.add_argument("--model", help="default: settings model for that provider")
+        g.add_argument("--ollama-url", help="default: settings ollama_url")
         g.set_defaults(func=func)
     sub.choices["eval"].add_argument("--questions", type=int, default=20)
     i = add("index", help="rebuild chunks, embeddings and llms.txt")

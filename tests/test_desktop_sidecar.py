@@ -92,3 +92,6 @@ def test_settings_key_only_in_keyring(monkeypatch):
     with pytest.raises(ValueError):
         settings.set_value("provider", "gpt")
     assert settings.set_value("provider", "ollama")["provider"] == "ollama"
+    with pytest.raises(ValueError):
+        settings.set_value("theme", "dark")  # theme lives in the app's localStorage
+    assert "theme" not in settings.load()

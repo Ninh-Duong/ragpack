@@ -1,7 +1,7 @@
 import { run } from "../sidecar";
 import { announce, errorBox, esc } from "../ui";
 
-interface Settings { provider: string; model: string; ollama_url: string; api_key_set: boolean; theme: string }
+interface Settings { provider: string; model: string; ollama_url: string; api_key_set: boolean }
 
 export function applyTheme(theme = localStorage.getItem("theme") ?? "system"): void {
   if (theme === "system") document.documentElement.removeAttribute("data-theme");

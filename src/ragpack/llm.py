@@ -115,7 +115,7 @@ def generate(pack: Path, provider: str, model: str | None = None, **kw) -> list[
             if not result["ok"]:
                 fix = f"{prompt}\n\nYour previous answer had invalid citations: {result['citation_errors']}. Rewrite it."
                 result = write_doc(pack, d["id"], title, complete(fix, provider, model, **kw), writer)
-        except RuntimeError as e:  # refusal, output token limit, missing SDK: report and go on
+        except (RuntimeError, OSError) as e:  # refusal, token limit, missing SDK, model unreachable: go on
             result = {"ok": False, "citation_errors": [], "inferred_items": 0, "error": str(e)}
         results.append({"doc_id": d["id"], **result})
     return results
