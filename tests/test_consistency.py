@@ -152,3 +152,20 @@ def test_format_1_0_chunk_reads_current(tmp_path):
              "citations": [], "symbols": [], "language": "en"}
     (tmp_path / "chunks.jsonl").write_text(json.dumps(chunk) + "\n", encoding="utf-8")
     assert index.query(tmp_path, "run project", 1)[0]["status"] == "current"
+
+
+def test_write_doc_during_scan_is_kept(sample_repo, monkeypatch):
+    from ragpack import pack as pk
+    from ragpack.paths import pack_dir_for
+    pk.scan(sample_repo, "quick")
+    pack = pack_dir_for(sample_repo)
+    real = pk._write_fixed_docs
+
+    def write_then_agent(*args):  # an agent writes while the rescan is between reading and saving
+        real(*args)
+        assert pk.write_doc(pack, "overview", "Overview", "## Purpose\n\nConverts images [README.md:3-3].")["ok"]
+
+    monkeypatch.setattr(pk, "_write_fixed_docs", write_then_agent)
+    pk.scan(sample_repo, "quick")
+    status = {d["id"]: d["status"] for d in pk.load_manifest(pack)["documents"]}
+    assert status["overview"] == "written"

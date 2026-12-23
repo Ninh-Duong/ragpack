@@ -270,13 +270,14 @@ def scan(repo: Path, profile: str = "standard", out: Path | None = None, on_stag
         "pack_format_version": PACK_FORMAT_VERSION, "ragpack_version": __version__,
         "repo": {"name": repo.name, "path_hash": path_hash(repo)}, "revision": rev,
         "profile": profile, "language": "en", "created_at": now(),
-        "writer": (old or {}).get("writer", {"kind": "none"}), "embedding_model": None,
-        "files": hashes, "redactions": redactions, "skipped_checks": skipped,
-        "skipped_paths": skipped_paths, "documents": _documents(cmap, prof, old, changed),
-        "budget": {"seconds": seconds, "used": 0, "exceeded": False},
+        "embedding_model": None, "files": hashes, "redactions": redactions, "skipped_checks": skipped,
+        "skipped_paths": skipped_paths, "budget": {"seconds": seconds, "used": 0, "exceeded": False},
     }
     _write_fixed_docs(pack, manifest, cmap, findings, skipped)
     with jsonio.locked(pack / "manifest.json"):
+        latest = load_json(pack, "manifest.json")  # keeps documents an agent wrote while this scan ran
+        manifest["writer"] = (latest or {}).get("writer", {"kind": "none"})
+        manifest["documents"] = _documents(cmap, prof, latest, changed)
         save_manifest(pack, manifest)
     if _stage(on_stage, start, seconds, "index", skipped):
         from ragpack import index
