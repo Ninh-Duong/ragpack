@@ -53,3 +53,45 @@ def test_render_security_lists_skipped():
                                  "line": 3, "rule": "aws-access-key", "message": "Possible secret", "fix": "Rotate."}])
     md = security.render_security(findings, [{"check": "semgrep", "reason": "tool not installed"}])
     assert "[a.py:3-3]" in md and "semgrep: tool not installed" in md and findings[0]["id"] == "f-001"
+
+
+def _scan_one(sample_repo, monkeypatch, tool, out):
+    monkeypatch.setattr(security, "tool_path", lambda name: name)
+    monkeypatch.setattr(subprocess, "run", lambda cmd, **kw: Done(out))
+    findings, skipped = security.scan(sample_repo, [tool], 10)
+    assert skipped == []
+    return findings
+
+
+def test_gitleaks_records_end_line(sample_repo, monkeypatch):
+    out = [{"File": "key.py", "StartLine": 3, "EndLine": 7, "RuleID": "private-key"},
+           {"File": "a.py", "StartLine": 5, "RuleID": "generic"}]
+    multi, single = _scan_one(sample_repo, monkeypatch, "gitleaks", out)
+    assert (multi["line"], multi["end_line"]) == (3, 7)
+    assert (single["line"], single["end_line"]) == (5, 5)
+
+
+def test_semgrep_records_end_line(sample_repo, monkeypatch, tmp_path):
+    (tmp_path / "semgrep-rules").mkdir()
+    monkeypatch.setattr(security, "assets_dir", lambda: tmp_path)
+    out = {"results": [{"path": "a.py", "start": {"line": 2}, "end": {"line": 4}, "check_id": "r",
+                        "extra": {"severity": "WARNING", "message": "m"}},
+                       {"path": "b.py", "start": {"line": 9}, "check_id": "r", "extra": {}}]}
+    multi, single = _scan_one(sample_repo, monkeypatch, "semgrep", out)
+    assert (multi["line"], multi["end_line"]) == (2, 4)
+    assert (single["line"], single["end_line"]) == (9, 9)
+
+
+def test_osv_end_line_is_none(sample_repo, monkeypatch):
+    out = {"results": [{"source": {"path": "requirements.txt"},
+                        "packages": [{"package": {"name": "requests", "version": "2.19.0"},
+                                      "vulnerabilities": [{"id": "GHSA-x", "summary": "bad"}]}]}]}
+    (dep,) = _scan_one(sample_repo, monkeypatch, "osv-scanner", out)
+    assert dep["line"] is None and dep["end_line"] is None
+
+
+def test_render_security_cites_line_range():
+    findings = security.number([{"tool": "gitleaks", "type": "secret", "severity": "high", "path": "k.py",
+                                 "line": 3, "end_line": 7, "rule": "private-key", "message": "Key",
+                                 "fix": "Rotate."}])
+    assert "[k.py:3-7]" in security.render_security(findings, [])

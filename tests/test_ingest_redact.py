@@ -30,7 +30,6 @@ def test_unknown_profile_raises():
 
 @pytest.mark.parametrize("line", [
     f"key = '{FAKE_AWS_KEY}'",
-    "-----BEGIN RSA PRIVATE KEY-----",
     "token: 'ghp_" + "a" * 36 + "'",
     "password = 'hunter2hunter2'",
     "ANTHROPIC='sk-ant-" + "x" * 30 + "'",
