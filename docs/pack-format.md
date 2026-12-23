@@ -1,10 +1,11 @@
-# Pack format (version 1.2)
+# Pack format (version 1.3)
 
 A pack is a folder, by default `<data dir>/packs/<repo>-<hash>/` (`%LOCALAPPDATA%\ragpack-data` on Windows, `~/.local/share/ragpack` elsewhere, `RAGPACK_HOME` overrides).
 
 ```text
 manifest.json     revision, profile, writer, files (sha256), redactions, skipped checks/paths, documents, budget, incremental
-codemap.json      modules and files: language, role, lines, entry point, summary, symbols (parsed: false when skipped)
+codemap.json      modules (with depends_on) and files: language, role, lines, entry point, summary, symbols
+                  (parsed: false when skipped), import_names, imports
 findings.json     security findings (never secret values)
 findings.sarif    the same findings as SARIF 2.1.0 (no snippets)
 sbom.cdx.json     CycloneDX 1.5 SBOM from osv-scanner (absent when skipped)
@@ -47,6 +48,13 @@ Run the project with `make run` [Makefile:4-5].
 
 Token counts use the bundled embedding model's `tokenizer.json` (BAAI/bge-small-en-v1.5) when it is installed, else the estimate `ceil(characters / 4)`. `manifest.tokenizer` names the method (`BAAI/bge-small-en-v1.5` or `estimate-chars/4`). `llms.txt` shows each document's count and the total of `llms-full.txt`. Counts differ between models; use them as a budget guide.
 
+## Import graph
+
+- `files[].import_names`: module names the file imports, as written (Python dotted names, with leading dots for relative imports; `from a import b` gives `a` and `a.b`; JavaScript/TypeScript and Go quoted specifiers). Taken from the same tree-sitter parse as the symbols, so files without an installed parser have none.
+- `files[].imports`: the repository files those names resolve to, sorted, without the file itself. Best effort: Python relative imports, absolute names from the importer's ancestor folders then `src/` and `lib/` (`name.py` or `name/__init__.py`); JavaScript/TypeScript relative specifiers with the usual extensions and `index` files; Go packages by folder (every non-test `.go` file of the deepest folder that ends the import path). Unresolved names (standard library, registry packages) are ignored. Imports are resolved again on every scan, also for reused entries, so a newly added file becomes a target without re-parsing its importers.
+- `modules[].depends_on`: the other modules this module's files import.
+- `docs/tree.md` ends with `## Module dependencies` (a Mermaid `graph LR`) and `## Most imported files` (up to 10, ordered by PageRank over the import graph). Both are deterministic.
+
 ## Incremental rescans
 
 - `manifest.incremental` counts the work of the last scan: `files_parsed`, `files_reused` (code-map entries kept because the file's sha256 did not change), `chunks_embedded` and `chunks_reused` (vectors kept because the chunk text's sha256 did not change).
@@ -55,6 +63,7 @@ Token counts use the bundled embedding model's `tokenizer.json` (BAAI/bge-small-
 
 ## Versions
 
+- **1.3**: code-map `import_names` and `imports` on files, `depends_on` on modules, dependency sections in `tree.md` (feature 008). 1.0 to 1.2 packs still load (a file without `imports` has no edges) and are rescanned in full.
 - **1.2**: `tokens` on documents and chunks, `manifest.tokenizer`, `manifest.language` from `ragpack.toml`, `findings.sarif`, `sbom.cdx.json`, `steering.json`, `pages/<id>` documents, `sbom` in `skipped_checks`, token counts in `llms.txt` (feature 005); `manifest.incremental`, code-map `parsed: false`, `embedding_model` carried over by a scan that skips the index stage (feature 004). 1.0 and 1.1 packs still load and are rescanned in full; a document or chunk without `tokens` is counted when needed.
 - **1.1**: chunk `status`, finding `end_line`, citation candidates, table-row labels, atomic locked writes. 1.0 packs still load: a chunk without `status` is `current`, a finding without `end_line` covers one line.
 - **1.0**: first format.

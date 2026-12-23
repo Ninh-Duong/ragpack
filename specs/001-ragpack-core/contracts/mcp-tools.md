@@ -1,6 +1,6 @@
 # Contract: MCP tools
 
-Server name `ragpack`, stdio transport. Updated by feature 003: `profiles` removed (summarised in `scan`), `query` hits carry `status`. Every tool result is secret-redacted. `pack` arguments accept a pack folder or repository path. Errors return an MCP tool error with a one-line reason.
+Server name `ragpack`, stdio transport. Updated by feature 003: `profiles` removed (summarised in `scan`), `query` hits carry `status`. Updated by feature 008: `get_doc`, `impact`, resources and a prompt ([changes](../../008-code-graph-mcp-surface/contracts/mcp-tools.md)). Every tool result is secret-redacted. `pack` arguments accept a pack folder or repository path. Errors return an MCP tool error with a one-line reason.
 
 ## Agent workflow
 
@@ -11,7 +11,7 @@ sequenceDiagram
   A->>R: scan(repo, profile)
   R-->>A: pack, pending docs with briefs, summary
   loop each pending doc
-    A->>R: get_codemap / get_tree / read_file
+    A->>R: get_doc(tree) / get_codemap / read_file
     A->>R: write_doc(pack, doc_id, title, body)
     R-->>A: citation check result (errors → fix and retry)
   end
@@ -24,7 +24,9 @@ sequenceDiagram
 | Tool | Input | Output |
 |---|---|---|
 | `scan` | `repo`, `profile="standard"` | `{pack, revision, summary, pending: [{doc_id, brief}], skipped_checks}` |
-| `get_tree` | `pack` | annotated folder tree (Markdown) |
+| `get_doc` | `pack`, `doc_id` | a document listed in the manifest (Markdown) |
+| `get_tree` | `pack` | deprecated alias of `get_doc(pack, "tree")` (one release) |
+| `impact` | `pack`, `base=None` | `{base, changed, modules, documents, importers}` |
 | `get_codemap` | `pack`, `module=None` | modules, or files and symbols of one module |
 | `read_file` | `pack`, `path`, `start=1`, `end=None` | redacted text with line numbers (max 400 lines per call) |
 | `get_findings` | `pack`, `min_severity="low"` | findings |
