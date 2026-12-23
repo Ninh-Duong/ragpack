@@ -12,7 +12,7 @@ from ragpack import __version__, codemap, ingest, jsonio, profiles, security
 from ragpack.paths import pack_dir_for, path_hash
 from ragpack.redact import lines_of, redact_text, scrub_paths
 
-PACK_FORMAT_VERSION = "1.2"
+PACK_FORMAT_VERSION = "1.3"
 MODEL_DOCS = ["overview", "architecture", "usage", "ops"]
 BRIEFS = {
     "overview": "What the repository does, who it is for, its main features and tech stack. "
@@ -155,6 +155,8 @@ def line_counts(pack: Path) -> dict[str, int]:
 
 
 def write_doc(pack: Path, doc_id: str, title: str, body: str, writer: dict | None = None) -> dict:
+    """Save a pending document after citation and Mermaid checks; store range anchors; warn on weak support."""
+    from ragpack import freshness, validate
     repo = (load_json(pack, "repo_path.json") or {}).get("path")
     # Agents may paste absolute paths or secrets; neither may reach the pack.
     (body, hits), (title, title_hits) = (redact_text(scrub_paths(t, repo)) for t in (body, title))
@@ -164,16 +166,33 @@ def write_doc(pack: Path, doc_id: str, title: str, body: str, writer: dict | Non
         entry = next((d for d in manifest["documents"] if d["id"] == doc_id), None)
         if entry is None:
             return {"ok": False, "citation_errors": [f"unknown document {doc_id!r}"], "inferred_items": 0}
-        labeled, cites, errors, inferred = check_citations(body, line_counts(pack))
-        if errors:
-            return {"ok": False, "citation_errors": errors, "inferred_items": inferred}
+        files = line_counts(pack)
+        labeled, cites, errors, inferred = check_citations(body, files)
+        diagram_errors, diagram_warnings = validate.mermaid(body, files)
+        if errors or diagram_errors:
+            return {"ok": False, "citation_errors": errors + diagram_errors, "inferred_items": inferred,
+                    "diagram_errors": diagram_errors}
+        cited = freshness.cited_lines(pack, manifest, {freshness.parse(c)[0] for c in cites})
         meta = {"id": doc_id, "section": doc_id.split("/")[0], "title": title, "citations": cites,
                 "inferred": inferred > 0, "revision": manifest["revision"]["commit"], "status": "written"}
-        write_document(pack, meta, f"# {title}\n\n{labeled}")
-        entry.update(status="written", citations=sorted({c.split(":")[0] for c in cites}))
+        _store(pack, manifest, entry, meta, f"# {title}\n\n{labeled}",
+               None if cited is None else freshness.anchors_for(cites, cited))
         manifest["writer"] = writer or manifest.get("writer") or {"kind": "agent"}
         save_manifest(pack, manifest)
-    return {"ok": True, "citation_errors": [], "inferred_items": inferred, "redacted_lines": redacted}
+    return {"ok": True, "citation_errors": [], "inferred_items": inferred, "redacted_lines": redacted,
+            "diagram_errors": [], "diagram_warnings": diagram_warnings,
+            "support_warnings": validate.support(body, cited or {})}
+
+
+def _store(pack: Path, manifest: dict, entry: dict, meta: dict, body: str, anchors: dict | None) -> None:
+    """Save the document and its manifest entry; anchors (format 1.3) are left out when the repository is gone."""
+    from ragpack import freshness
+    entry.pop("stale_citations", None)
+    entry.pop("anchors", None)
+    if anchors is not None:
+        meta["anchors"] = entry["anchors"] = anchors
+    write_document(pack, meta, body)
+    entry.update(status="written", citations=sorted({freshness.parse(c)[0] for c in meta["citations"]}))
 
 
 # ---------- scan ----------
@@ -187,22 +206,25 @@ class _FilePass:
 
     An entry is reused from the previous scan when the file's sha256 is unchanged and the previous pack has
     the same format and ragpack version; once the deadline passes, symbols are no longer parsed (the entry
-    says `parsed: false` and the next scan parses it). Text is not kept, so memory stays flat.
+    says `parsed: false` and the next scan parses it). Text is kept only for changed files in `watch` (files cited
+    by range anchors, feature 007), so memory stays flat.
     """
 
-    def __init__(self, old: dict | None, old_cmap: dict, deadline: float):
+    def __init__(self, old: dict | None, old_cmap: dict, deadline: float, watch: set[str] = frozenset()):
         same = bool(old) and (old.get("pack_format_version"), old.get("ragpack_version")) == (PACK_FORMAT_VERSION,
                                                                                             __version__)
         self.old_hashes = old["files"] if same else {}
         self.old_entries = {e["path"]: e for e in old_cmap["files"]} if same else {}
-        self.deadline = deadline
-        self.hashes, self.hits, self.lines, self.entries = {}, {}, {}, []
+        self.deadline, self.watch, self.previous = deadline, watch, (old or {}).get("files", {})
+        self.hashes, self.hits, self.lines, self.entries, self.texts = {}, {}, {}, [], {}
         self.parsed = self.reused = self.unparsed = 0
 
     def __call__(self, path: str, data: bytes) -> None:
         digest = hashlib.sha256(data).hexdigest()
         text = data.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")  # as read_text
         self.hashes[path] = digest
+        if path in self.watch and self.previous.get(path) != digest:
+            self.texts[path] = text
         hits = redact_text(text)[1]
         if hits:
             self.hits[path] = hits
@@ -242,7 +264,19 @@ def _merge_redactions(hits: dict, lines: dict, secret_findings: list[dict]) -> t
     return redactions, extra
 
 
-def _documents(cmap: dict, prof: dict, old: dict | None, changed: set[str], extra: list[str] = ()) -> list[dict]:
+def _carry(prev: dict, changed: set[str], results: dict, module_hit: bool) -> dict:
+    """Status of a written or stale document after a rescan: stale only when cited content changed (feature 007)."""
+    from ragpack import freshness
+    cites = freshness.stale_citations(prev, changed, results)
+    if prev["status"] == "stale":
+        cites = sorted(set(prev.get("stale_citations", [])) | set(cites))
+    stale = prev["status"] == "stale" or bool(cites) or module_hit
+    out = {"status": "stale" if stale else "written", **({"anchors": prev["anchors"]} if "anchors" in prev else {})}
+    return {**out, "stale_citations": cites} if stale and cites else out
+
+
+def _documents(cmap: dict, prof: dict, old: dict | None, changed: set[str], extra: list[str] = (),
+               results: dict | None = None) -> list[dict]:
     limit = prof["module_pages"]
     modules = [m for m in cmap["modules"] if m["name"] != "(root)"][:limit]
     wanted = MODEL_DOCS + [module_doc_id(m["name"]) for m in modules] + list(extra)  # extra: ragpack.toml pages
@@ -252,11 +286,10 @@ def _documents(cmap: dict, prof: dict, old: dict | None, changed: set[str], extr
             {"id": "security", "status": "written", "citations": []}]
     for doc_id in wanted:
         prev = old_docs.get(doc_id)
-        status = "pending"
+        entry = {"id": doc_id, "status": "pending", "citations": (prev or {}).get("citations", [])}
         if prev and prev["status"] in ("written", "stale"):
-            hit = set(prev.get("citations", [])) & changed or doc_id in stale_modules
-            status = "stale" if prev["status"] == "stale" or hit else "written"
-        docs.append({"id": doc_id, "status": status, "citations": (prev or {}).get("citations", [])})
+            entry.update(_carry(prev, changed, results or {}, doc_id in stale_modules))
+        docs.append(entry)
     return docs
 
 
@@ -287,16 +320,21 @@ def _stage(on_stage, start: float, seconds: float, name: str, skipped: list[dict
     return True
 
 
-def _save_scan(pack: Path, manifest: dict, old: dict | None, cmap: dict, prof: dict, changed: set[str]) -> None:
-    """Save under the lock; a document written while the scan ran is kept as written (from the new content)."""
+def _save_scan(pack: Path, manifest: dict, old: dict | None, cmap: dict, prof: dict, changed: set[str],
+               results: dict) -> None:
+    """Save under the lock; a document written while the scan ran is kept as written (from the new content).
+    Other documents get per-range staleness and their moved citations re-anchored (`results`, feature 007)."""
+    from ragpack import freshness, steering
     with jsonio.locked(pack / "manifest.json"):
         latest = load_json(pack, "manifest.json")
         before = {d["id"]: d for d in (old or {}).get("documents", [])}
         during = {d["id"]: d for d in (latest or {}).get("documents", []) if d != before.get(d["id"])}
         manifest["writer"] = (latest or {}).get("writer", {"kind": "none"})
-        from ragpack import steering
-        pages = steering.page_ids(pack)
-        manifest["documents"] = [during.get(d["id"], d) for d in _documents(cmap, prof, latest, changed, pages)]
+        docs = _documents(cmap, prof, latest, changed, steering.page_ids(pack), results)
+        for d in docs:
+            if d["id"] not in during and (moved := freshness.moves(d, results)):
+                freshness.apply_moves(pack, d, moved)
+        manifest["documents"] = [during.get(d["id"], d) for d in docs]
         save_manifest(pack, manifest)
 
 
@@ -323,6 +361,8 @@ def scan(repo: Path, profile: str = "standard", out: Path | None = None, on_stag
     redactions, builtin = _merge_redactions(files_pass.hits, files_pass.lines,
                                             [f for f in findings if f["type"] == "secret"])
     findings = security.number(findings + builtin)
+    from ragpack import freshness  # anchors in changed or removed files: same, moved or changed
+    results = freshness.check_anchors((old or {}).get("documents", []), files_pass.texts, redactions, set(hashes))
     cmap = codemap.assemble(files_pass.entries)
     for name, data in (("codemap.json", cmap), ("findings.json", findings)):
         jsonio.write_json(pack / name, data, indent=1)
@@ -339,7 +379,7 @@ def scan(repo: Path, profile: str = "standard", out: Path | None = None, on_stag
                         "chunks_embedded": 0, "chunks_reused": 0},
     }
     _write_fixed_docs(pack, manifest, cmap, findings, skipped)
-    _save_scan(pack, manifest, old, cmap, prof, changed)
+    _save_scan(pack, manifest, old, cmap, prof, changed, results)
     if _stage(on_stage, start, seconds, "index", skipped):
         from ragpack import index
         index.build(pack, deadline=start + seconds)
@@ -359,7 +399,9 @@ def _scan_files(repo: Path, pack: Path, prof: dict, old: dict | None, clock: tup
                if _stage(on_stage, start, seconds, "security", skipped) else None)
         if on_stage:  # the file pass redacts and parses; redaction always runs, whatever the budget
             on_stage("redact", "running", _used(start))
-        files_pass = _FilePass(old, load_json(pack, "codemap.json", {"modules": [], "files": []}), start + seconds)
+        from ragpack import freshness
+        files_pass = _FilePass(old, load_json(pack, "codemap.json", {"modules": [], "files": []}), start + seconds,
+                               freshness.watched(old))
         files, skipped_paths = ingest.list_files(repo, prof, files_pass)
         findings, skipped_checks = sec.result() if sec else ([], [])
     # Scanners walk the folder; keep findings in files git lists (ignored files are noise).
