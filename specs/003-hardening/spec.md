@@ -25,6 +25,7 @@ The user asked for an autonomous run without confirmations; each question was an
 - Q: How long does a writer wait for the manifest or registry lock? → A: Up to 10 seconds, then fail with an error that names the locked file; nothing is overwritten.
 - Q: How are 1.0 packs read under format 1.1? → A: A chunk without `status` is read as `current`; a finding without `end_line` is treated as a single line. No migration step.
 - Q: Does an unquoted assignment need a minimum value length? → A: Yes, 8 characters, matching the quoted rule, so `password: none` or `token: TODO` stay readable.
+- Q: (review) Which unquoted values are not secrets? → A: references (variables, templates, environment lookups, calls, attribute paths, subscripts and type annotations), numbers and plain lowercase words; everything else of 8+ characters is redacted. A lowercase-letters-only password is a documented gap.
 - Q: Which files does a module document cover for staleness? → A: Every file whose code-map module equals the document's module; overview-type documents keep their current coverage (all files they cite).
 
 ## User Scenarios & Testing *(mandatory)*
@@ -112,7 +113,7 @@ A contributor clones the repository: installing with the declared dependency bou
 
 ### Edge Cases
 
-- A PEM block with no `END` line: redact from `BEGIN` to the end of the file.
+- A PEM block with no `END` line: redact from `BEGIN` through the following key-material lines (base64, headers, blanks); the first other line ends the block, so code or prose that merely mentions a header stays readable.
 - A secret pattern inside a URL that has no password (`https://user@host`): not redacted.
 - Brackets that are Markdown links (`[text](url)`) or task boxes (`[x]`): never treated as citations.
 - A citation to a dotted name without slash, such as `[setup.cfg]`: still checked, because the extension starts with a letter.
@@ -127,7 +128,7 @@ A contributor clones the repository: installing with the declared dependency bou
 
 Secrets (US1)
 
-- **FR-001**: Redaction MUST replace every line of a PEM private-key block, from the `BEGIN … PRIVATE KEY` line to the matching `END` line (or end of file).
+- **FR-001**: Redaction MUST replace every line of a PEM or PGP private-key block, from the `BEGIN … PRIVATE KEY` line to the matching `END` line (without an `END`, through the key-material lines that follow).
 - **FR-002**: When a scanner reports a line range for a secret, every line in the range MUST be redacted; findings MUST record the end line.
 - **FR-003**: Built-in redaction MUST cover unquoted secret assignments (password, secret, token, api key and similar names, with `=` or `:`), credentials in URLs (`scheme://user:password@`), Stripe secret and restricted keys, Google API keys, JWTs, npm tokens and Azure storage account keys, in addition to the existing patterns.
 - **FR-004**: Redaction MUST NOT change lines whose assigned value is a reference rather than a literal: shell variables (`$VAR`, `${VAR}`), environment lookups (`os.environ`, `os.getenv`, `process.env`), and template placeholders (`{{ … }}`).
@@ -191,7 +192,7 @@ Code base (US5)
 - **SC-002**: Zero citation errors for version-like brackets in the fixture documents, while every missing-file citation is still reported.
 - **SC-003**: 100% of documents are kept after 8 parallel `write_doc` calls, over 20 repetitions.
 - **SC-004**: CI passes on Windows and Ubuntu.
-- **SC-005**: Fewer lines in `src/ragpack/` than at the start of the feature, with all tests passing.
+- **SC-005**: The audit cuts (FR-018, FR-019) reduce the lines of the files they touch, with all tests passing. *(Amended 2026-12-23: the original wording, fewer lines in all of `src/ragpack/`, cannot hold once FR-001–FR-014 add locking, staleness and redaction code; see Convergence in tasks.md.)*
 
 ## Acceptance Criteria
 
