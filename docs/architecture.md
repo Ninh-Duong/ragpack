@@ -34,6 +34,10 @@ flowchart TD
 | `index.py` | chunks, embeddings, hybrid search, `llms.txt` |
 | `evaluate.py` | `eval_check`, `eval_record` |
 | `writeback.py` | patch builder |
+| `agentfiles.py` | AGENTS.md, SKILL.md, module rules and the optional root pointer for write-back |
+| `exports.py` | `findings.sarif` (SARIF 2.1.0) and `sbom.cdx.json` (CycloneDX from osv-scanner) |
+| `steering.py` | reads `ragpack.toml`; steering for briefs, extra pages, output language |
+| `tokens.py` | token counts (bundled tokenizer or estimate) and `max_tokens` budgets |
 | `llm.py` | optional own model (Claude SDK, Ollama HTTP) |
 | `cli.py`, `mcp_server.py` | the two entry points |
 

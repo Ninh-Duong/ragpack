@@ -34,6 +34,13 @@ Binaries are looked up in `assets/bin` first, then on `PATH`. A missing or faili
 
 `findings.json` holds `id, tool, type (secret|dependency|code), severity (critical|high|medium|low|info), path, line, end_line, rule, package, version, advisory, message, fix`. Secret findings come from gitleaks' redacted report or the built-in patterns, so they carry location and type only.
 
+## Exports
+
+Each scan writes two standard files into the pack:
+
+- `findings.sarif`: SARIF 2.1.0 for code-scanning tools. One run per tool that ran (gitleaks, osv-scanner, semgrep and `ragpack-builtin` for the built-in redaction patterns), including runs with no results. Results carry `ruleId`, `level` (critical/high → `error`, medium → `warning`, low/info → `note`), `message`, a location relative to `%SRCROOT%` (with `region` when a line is known) and `partialFingerprints["ragpack/v1"]`. There are no snippets and no line text; messages are redacted. A fingerprint is the SHA-256 of tool, rule, path, package and the finding's ordinal among equal findings in the same file, so it does not change when lines shift and never derives from a secret.
+- `sbom.cdx.json`: a CycloneDX 1.5 SBOM from `osv-scanner scan source --format cyclonedx-1-5 --offline`, with every string path-scrubbed and redacted. It needs osv-scanner in the profile (`standard`, `deep`) and installed, and the bundled OSV database (osv-scanner emits an empty BOM when the database is missing). Otherwise `skipped_checks` lists `sbom` with the reason.
+
 ## Models and agents
 
-With the default agent workflow, code reaches the agent only through redacted MCP results. With `ragpack generate`, files are read through the same redaction before the prompt is built; the provider used is recorded in `manifest.writer`.
+With the default agent workflow, code reaches the agent only through redacted MCP results. With `ragpack generate`, files are read through the same redaction before the prompt is built; the provider used is recorded in `manifest.writer`. Text from `ragpack.toml` is redacted and path-scrubbed before it is stored in `steering.json` or added to a brief.

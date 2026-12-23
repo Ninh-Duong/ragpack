@@ -17,6 +17,7 @@
 
 - **Decision**: `osv-scanner scan source -r <repo> --format cyclonedx-1-5 --offline` with `OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY` set to the bundled DB, parsed as JSON via `security._run` (exit 128 with empty output = no package sources). Strings in the result are path-scrubbed and redacted before writing.
 - **Check**: `osv-scanner scan source --help` for v2.2.3 lists `--format … cyclonedx-1-4, cyclonedx-1-5, spdx-2-3` and `--offline`.
+- **Finding during implementation**: with the offline database missing, osv-scanner logs "could not load db" and still prints a valid but empty BOM (`components: []`), even though it found the packages. An empty BOM would claim "no dependencies", so a BOM without components is treated as skipped with a reason that names both causes.
 - **Alternatives**: building CycloneDX from `findings.json` (no package inventory, only vulnerable packages: rejected); syft (another bundled tool: rejected).
 
 ## R4 Agent discovery files

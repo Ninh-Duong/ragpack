@@ -108,7 +108,7 @@ A maintainer commits `ragpack.toml` with a focus, instructions, an extra "Data m
 - `max_tokens` of 0 or negative: rejected with a user error.
 - `max_tokens` on `read_file` smaller than the first line: the first line is returned truncated with the note.
 - SARIF for a finding without a line (dependency): the location has no region.
-- osv-scanner exits 128 (no package sources): SBOM skipped with "no package manifests".
+- osv-scanner exits 128 (no package sources) or lists no components (also what it does when its offline database is missing): SBOM skipped with that reason, never an empty SBOM.
 - Extra page `id` with invalid characters or a duplicate: slugged; duplicates reported and dropped; at most 10 pages.
 
 ## Requirements *(mandatory)*
@@ -181,15 +181,15 @@ Format
 
 ## Acceptance Criteria
 
-- [ ] AC-1: Write-back adds AGENTS.md (< 200 lines), CLAUDE.md importing it, SKILL.md with frontmatter and references, and rule files per module (FR-001–FR-004).
-- [ ] AC-2: `--root-pointer` adds one line to the right root file and nothing else outside `ragpack/.ai-context/`; default write-back writes nothing outside it (FR-005).
-- [ ] AC-3: A secret placed in a document, steering text and finding message is absent from every generated file and the patch (FR-006, FR-015).
-- [ ] AC-4: Tokens in frontmatter, chunks and llms.txt; manifest `tokenizer`; tokenizer used when present, estimate otherwise (FR-007–FR-009).
-- [ ] AC-5: `query` and `read_file` respect `max_tokens` (FR-010, FR-011).
-- [ ] AC-6: SARIF 2.1.0 structure, one run per tool, no snippets or secrets, stable fingerprints (FR-012).
-- [ ] AC-7: SBOM written from mocked osv-scanner output, scrubbed; skipped with reason when missing (FR-013).
-- [ ] AC-8: Steering focus/instructions/language in briefs and the own-model prompt; pages pending; warnings not fatal (FR-014–FR-016).
-- [ ] AC-9: Format 1.2 documented; 1.1 packs still load (FR-017).
+- [x] AC-1: Write-back adds AGENTS.md (< 200 lines), CLAUDE.md importing it, SKILL.md with frontmatter and references, and rule files per module (FR-001–FR-004).
+- [x] AC-2: `--root-pointer` adds one line to the right root file and nothing else outside `ragpack/.ai-context/`; default write-back writes nothing outside it (FR-005).
+- [x] AC-3: A secret placed in a document, steering text and finding message is absent from every generated file and the patch (FR-006, FR-015).
+- [x] AC-4: Tokens in frontmatter, chunks and llms.txt; manifest `tokenizer`; tokenizer used when present, estimate otherwise (FR-007–FR-009).
+- [x] AC-5: `query` and `read_file` respect `max_tokens` (FR-010, FR-011).
+- [x] AC-6: SARIF 2.1.0 structure, one run per tool, no snippets or secrets, stable fingerprints (FR-012).
+- [x] AC-7: SBOM written from mocked osv-scanner output, scrubbed; skipped with reason when missing (FR-013).
+- [x] AC-8: Steering focus/instructions/language in briefs and the own-model prompt; pages pending; warnings not fatal (FR-014–FR-016).
+- [x] AC-9: Format 1.2 documented; 1.1 packs still load (FR-017).
 
 ## Assumptions
 
