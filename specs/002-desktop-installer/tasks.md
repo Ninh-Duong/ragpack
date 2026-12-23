@@ -34,7 +34,7 @@
 - [X] T009 [US2] Add `--progress` to `ragpack scan` in `src/ragpack/cli.py`: emit one JSON line per stage `{"stage","status","elapsed"}` before the summary (stages: list, security, redact, codemap, index, done; redact always runs)
 - [X] T010 [US2] Implement `src/ragpack/registry.py`: `repos.json` add/update on scan (`path`, `name`, `pack`, `profile`, `last_scan`, `revision`), `list_repos()` with computed `status` "missing" | "changed" | "up-to-date", `remove(path, delete_pack=False)`; CLI `repos`, `repos remove` in `src/ragpack/cli.py`
 - [X] T011 [US2] Implement `app/src/screens/scan.ts`: folder picker, profile radio cards from `ragpack profiles --json`, start/cancel, stage list with elapsed time, summary card, errors under the folder field with `role="alert"`
-- [X] T012 [P] [US2] Tests `tests/test_registry.py` (statuses, remove with and without pack) and progress lines in `tests/test_cli.py`
+- [X] T012 [P] [US2] Tests in `tests/test_desktop_sidecar.py` (registry statuses, remove with and without pack) and progress lines in `tests/test_llm_cli.py`
 
 ## Phase 5: User Story 3 - Connect AI agents (P1)
 
@@ -42,7 +42,7 @@
 
 - [X] T013 [US3] Implement `src/ragpack/clients.py`: `CLIENTS` table (claude-code `~/.claude.json`, claude-desktop `%APPDATA%/Claude/claude_desktop_config.json`, codex `~/.codex/config.toml`, antigravity `~/.gemini/config/mcp_config.json`), `status(client)`, `connect(client, command)` (backup to `<file>.ragpack-backup`, JSON: set `mcpServers.ragpack`; TOML: remove then append `[mcp_servers.ragpack]` and validate with `tomllib`), `disconnect(client)`; parse failure → no change, error with path; CLI `clients`, `connect`, `disconnect` in `src/ragpack/cli.py`
 - [X] T014 [US3] Implement `app/src/screens/agents.ts`: client cards with status, Connect/Disconnect, disabled reason for not found, restart note
-- [X] T015 [P] [US3] Tests `tests/test_clients.py` (home dirs patched to `tmp_path`; other servers kept; backup written; invalid JSON/TOML unchanged; disconnect removes only ragpack)
+- [X] T015 [P] [US3] Tests in `tests/test_desktop_sidecar.py` (clients; home dirs patched to `tmp_path`; other servers kept; backup written; invalid JSON/TOML unchanged; disconnect removes only ragpack)
 
 ## Phase 6: User Story 4 - Browse a pack (P2)
 
@@ -61,15 +61,25 @@
 
 **Independent Test**: quickstart scenario 5.
 
-- [X] T019 [US6] Implement `src/ragpack/settings.py`: `settings.json` (`provider` "none"|"claude"|"ollama", `model`, `ollama_url`, `api_key_set`, `theme`), API key via `keyring` service `ragpack` user `anthropic`; `llm.py` reads the key from keyring before the environment; CLI `settings`, `settings set`, `settings set-key` (stdin), `settings remove-key`
+- [X] T019 [US6] Implement `src/ragpack/settings.py`: `settings.json` (`provider` "none"|"claude"|"ollama", `model`, `ollama_url`, `api_key_set`; `theme` removed by T027), API key via `keyring` service `ragpack` user `anthropic`; `llm.py` reads the key from keyring before the environment; CLI `settings`, `settings set`, `settings set-key` (stdin), `settings remove-key`
 - [X] T020 [US6] Implement `app/src/screens/settings.ts`: provider radios, model field, password key field showing last 4 characters, Remove key, Ollama URL with inline error, theme select
-- [X] T021 [P] [US6] Tests `tests/test_settings.py` (keyring mocked; key never written to `settings.json`)
+- [X] T021 [P] [US6] Tests in `tests/test_desktop_sidecar.py` (settings; keyring mocked; key never written to `settings.json`)
 
 ## Phase 9: Polish
 
 - [X] T022 [P] Write `docs/desktop-app.md` (screens, keyboard use, client config locations) and add the installer line to `README.md`
 - [X] T023 Review the built UI against the ui-design.md accessibility checklist with `/ui-ux-pro-max`; fix findings
 - [ ] T024 Run `uv run pytest`; on a machine with Rust, run `npm run tauri build` and quickstart scenarios 1–6
+
+## Phase 10: Close gaps (Session 2026-12-23, see spec Clarifications)
+
+- [X] T025 [US6] Tests first in `tests/test_llm_cli.py`: a scan with an own model configured writes the documents (`write docs` stage after `done`, `documents` in the summary, configured model and Ollama URL used); model errors are reported per document and the scan exits 0; `--no-generate` calls no model
+- [X] T026 [US6] Implement in `src/ragpack/cli.py`: after `scan`, when `settings.provider` is not `none` and `--no-generate` is absent, call `llm.generate` with the saved provider, model and `ollama_url`, then `index.build`; `llm.generate` reports unreachable models (`OSError`) per document like refusals
+- [X] T027 `ragpack generate` and `ragpack eval` default to the saved provider, model (same provider only) and `ollama_url`; flags `--provider`, `--model`, `--ollama-url` override; test in `tests/test_llm_cli.py`
+- [X] T028 Remove the unused `theme` key from `src/ragpack/settings.py` (older files: ignored), `data-model.md` and `app/src/screens/settings.ts`; test in `tests/test_desktop_sidecar.py`
+- [X] T029 [US6] `app/src/screens/scan.ts`: label the `write docs` stage and show the written and failed documents in the summary card
+- [X] T030 Fix test file names in this file (T012, T015, T021 point to the real test files)
+- [X] T031 Update `contracts/sidecar-cli.md`, `docs/desktop-app.md` and `docs/installer.md`
 
 ## Dependencies
 

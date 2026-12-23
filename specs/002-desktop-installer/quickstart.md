@@ -10,7 +10,7 @@ See [contracts/sidecar-cli.md](contracts/sidecar-cli.md) and [ui-design.md](ui-d
 
 ```sh
 uv run python scripts/fetch_assets.py          # scanners, model, parsers into assets/
-uv run pyinstaller packaging/ragpack.spec      # sidecar into app/src-tauri/binaries/
+uv run pyinstaller packaging/ragpack.spec      # sidecar into dist/ragpack/ (bundled as a resource)
 cd app && npm install && npm run tauri build   # NSIS setup.exe under app/src-tauri/target/release/bundle/nsis/
 ```
 
@@ -33,6 +33,10 @@ Commit a change in a scanned repository; within 1 minute the Repositories screen
 ## Scenario 5: no secrets on disk (SC-006)
 
 Save an API key, then search the install and data folders for it: no match.
+
+## Scenario 5b: own model writes documents (US6)
+
+Set `ragpack settings set provider ollama`, then scan: the progress shows `write docs` and the summary lists each document. With Ollama stopped the scan still succeeds and every document reports the connection error. `ragpack settings set provider none` (or `scan --no-generate`) calls no model.
 
 ## Scenario 6: keyboard only (SC-007)
 

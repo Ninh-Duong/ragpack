@@ -12,6 +12,19 @@
 
 Feature 001 builds the ragpack core: the scan, the RAG Pack format, the MCP server and the CLI. It assumes its tools are already present on the machine. This feature turns the core into a product a developer installs once and uses without setup: one installer, one desktop app, and one click to connect their AI agents.
 
+## Clarifications
+
+### Session 2026-12-23 (autonomous)
+
+Answered with the recommended option; the user asked for no confirmations.
+
+- Q: Where does a scan write documents with the own model? → A: In the `ragpack scan` command (CLI layer), after the deterministic scan: when `settings.json` has `provider` other than `none`, it writes the pending documents with the configured provider, model and Ollama URL, then rebuilds the index. The deterministic scan itself is unchanged, so packs stay reproducible.
+- Q: How is this stage shown? → A: With `--progress` a `write docs` stage line follows `done`; the summary gains `documents` (one result per document) and `pending` lists only documents still unwritten.
+- Q: What happens when the model fails (Ollama not running, refusal, API error)? → A: Each document reports its error in `documents`; the scan still exits 0 and the deterministic parts stay written (acceptance scenario 2).
+- Q: Can a scan skip the model when one is configured? → A: Yes, `--no-generate`, for example to compare packs from app and CLI (SC-004) or to scan offline.
+- Q: Which provider and model do `ragpack generate` and `ragpack eval` use? → A: Flags first (`--provider`, `--model`, `--ollama-url`), then the saved settings; the saved model applies only to the saved provider; without settings the provider is `claude`.
+- Q: Is the theme a sidecar setting? → A: No. The app keeps the theme in its own `localStorage`; the unused `theme` key is removed from `settings.json` and ignored when found in older files.
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Install once, ready to run (Priority: P1)
