@@ -6,11 +6,11 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
-from ragpack import __version__, codemap, ingest, profiles, security
+from ragpack import __version__, codemap, ingest, jsonio, profiles, security
 from ragpack.paths import pack_dir_for, path_hash
 from ragpack.redact import redact_text, scrub_paths
 
-PACK_FORMAT_VERSION = "1.0"
+PACK_FORMAT_VERSION = "1.1"
 MODEL_DOCS = ["overview", "architecture", "usage", "ops"]
 BRIEFS = {
     "overview": "What the repository does, who it is for, its main features and tech stack. "
@@ -24,6 +24,8 @@ BRIEFS = {
               "Include a Mermaid diagram. Files: {files}",
 }
 CITATION = re.compile(r"\[([^\[\]\s:]+)(?::(\d+)(?:-(\d+))?)?\](?!\()")
+FILE_EXTENSION = re.compile(r"\.[A-Za-z][A-Za-z0-9]*$")
+INFERRED = "*(inferred)*"
 MAX_READ_LINES = 400
 
 
@@ -36,7 +38,8 @@ def load_manifest(pack: Path) -> dict:
 
 
 def save_manifest(pack: Path, manifest: dict) -> None:
-    (pack / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    """Atomic write; callers doing read-modify-write hold jsonio.locked(pack / "manifest.json")."""
+    jsonio.write_json(pack / "manifest.json", manifest)
 
 
 def load_json(pack: Path, name: str, default=None):
@@ -72,7 +75,7 @@ def check_citations(body: str, line_counts: dict[str, int]) -> tuple[str, list[s
     for m in CITATION.finditer(body):
         path, start, end = m.group(1), m.group(2), m.group(3) or m.group(2)
         if path not in line_counts:
-            if "/" in path or "." in path:
+            if "/" in path or FILE_EXTENSION.search(path):  # skip version-like text such as [3.11]
                 errors.append(f"{m.group(0)}: file not in the scanned repository")
             continue
         if start and not (1 <= int(start) <= int(end) <= line_counts[path]):
@@ -87,37 +90,56 @@ def _has_cite(text: str, line_counts: dict[str, int]) -> bool:
     return any(m.group(1) in line_counts for m in CITATION.finditer(text))
 
 
+def _is_separator(row: str) -> bool:
+    return "-" in row and set(row) <= set("|-: ")
+
+
+def _label_row(line: str, line_counts: dict[str, int]) -> tuple[str, int]:
+    """Label an uncited table data row after its first |."""
+    head, rest = line.split("|", 1)
+    if _is_separator(line.strip()) or _has_cite(line, line_counts) or rest.lstrip().startswith(INFERRED):
+        return line, 0
+    return f"{head}| {INFERRED} {rest.lstrip()}", 1
+
+
 def label_inferred(body: str, line_counts: dict[str, int]) -> tuple[str, int]:
-    """Prefix paragraphs and list items that cite nothing with *(inferred)*."""
-    out, para, in_fence, count = [], [], False, 0
+    """Prefix paragraphs, list items and table data rows that cite nothing with *(inferred)*."""
+    out, para, in_fence, in_table, count = [], [], False, False, 0
 
     def flush():
         nonlocal count
-        if para and not _has_cite(" ".join(para), line_counts) and not para[0].startswith("*(inferred)*"):
-            para[0] = "*(inferred)* " + para[0]
+        if para and not _has_cite(" ".join(para), line_counts) and not para[0].startswith(INFERRED):
+            para[0] = f"{INFERRED} {para[0]}"
             count += 1
         out.extend(para)
         para.clear()
 
     for line in body.splitlines():
         s = line.strip()
+        table_line = not in_fence and s.startswith("|")
         if s.startswith("```"):
             flush()
             in_fence = not in_fence
             out.append(line)
-        elif in_fence or not s or s.startswith(("#", "|")):
+        elif table_line:
+            flush()
+            row, n = _label_row(line, line_counts) if in_table else (line, 0)  # first row is the header
+            out.append(row)
+            count += n
+        elif in_fence or not s or s.startswith("#"):
             flush()
             out.append(line)
         elif re.match(r"^\s*([-*+]|\d+\.)\s", line):
             flush()
             m = re.match(r"^(\s*([-*+]|\d+\.)\s)(.*)$", line)
-            if _has_cite(line, line_counts) or m.group(3).startswith("*(inferred)*"):
+            if _has_cite(line, line_counts) or m.group(3).startswith(INFERRED):
                 out.append(line)
             else:
-                out.append(f"{m.group(1)}*(inferred)* {m.group(3)}")
+                out.append(f"{m.group(1)}{INFERRED} {m.group(3)}")
                 count += 1
         else:
             para.append(line)
+        in_table = table_line
     flush()
     return "\n".join(out), count
 
@@ -127,37 +149,30 @@ def line_counts(pack: Path) -> dict[str, int]:
 
 
 def write_doc(pack: Path, doc_id: str, title: str, body: str, writer: dict | None = None) -> dict:
-    manifest = load_manifest(pack)
-    entry = next((d for d in manifest["documents"] if d["id"] == doc_id), None)
-    if entry is None:
-        return {"ok": False, "citation_errors": [f"unknown document {doc_id!r}"], "inferred_items": 0}
     repo = (load_json(pack, "repo_path.json") or {}).get("path")
-    body, title = scrub_paths(body, repo), scrub_paths(title, repo)  # agents may paste absolute paths
-    labeled, cites, errors, inferred = check_citations(body, line_counts(pack))
-    if errors:
-        return {"ok": False, "citation_errors": errors, "inferred_items": inferred}
-    meta = {"id": doc_id, "section": doc_id.split("/")[0], "title": title, "citations": cites,
-            "inferred": inferred > 0, "revision": manifest["revision"]["commit"], "status": "written"}
-    write_document(pack, meta, f"# {title}\n\n{labeled}")
-    entry.update(status="written", citations=sorted({c.split(":")[0] for c in cites}))
-    manifest["writer"] = writer or manifest.get("writer") or {"kind": "agent"}
-    save_manifest(pack, manifest)
+    # Agents may paste absolute paths or secrets; neither may reach the pack.
+    body, title = (redact_text(scrub_paths(t, repo))[0] for t in (body, title))
+    with jsonio.locked(pack / "manifest.json"):  # no concurrent write_doc loses its manifest entry
+        manifest = load_manifest(pack)
+        entry = next((d for d in manifest["documents"] if d["id"] == doc_id), None)
+        if entry is None:
+            return {"ok": False, "citation_errors": [f"unknown document {doc_id!r}"], "inferred_items": 0}
+        labeled, cites, errors, inferred = check_citations(body, line_counts(pack))
+        if errors:
+            return {"ok": False, "citation_errors": errors, "inferred_items": inferred}
+        meta = {"id": doc_id, "section": doc_id.split("/")[0], "title": title, "citations": cites,
+                "inferred": inferred > 0, "revision": manifest["revision"]["commit"], "status": "written"}
+        write_document(pack, meta, f"# {title}\n\n{labeled}")
+        entry.update(status="written", citations=sorted({c.split(":")[0] for c in cites}))
+        manifest["writer"] = writer or manifest.get("writer") or {"kind": "agent"}
+        save_manifest(pack, manifest)
     return {"ok": True, "citation_errors": [], "inferred_items": inferred}
 
 
 # ---------- scan ----------
 
-class Budget:
-    def __init__(self, seconds: float):
-        self.seconds, self.start = seconds, time.monotonic()
-
-    @property
-    def used(self) -> float:
-        return round(time.monotonic() - self.start, 2)
-
-    @property
-    def remaining(self) -> float:
-        return self.seconds - self.used
+def _used(start: float) -> float:
+    return round(time.monotonic() - start, 2)
 
 
 def _redact_files(repo: Path, files: list[str], secret_findings: list[dict]) -> tuple[dict, list[dict]]:
@@ -165,7 +180,7 @@ def _redact_files(repo: Path, files: list[str], secret_findings: list[dict]) -> 
     flagged: dict[str, set[int]] = {}
     for f in secret_findings:
         if f.get("line"):
-            flagged.setdefault(f["path"], set()).add(f["line"])
+            flagged.setdefault(f["path"], set()).update(range(f["line"], (f.get("end_line") or f["line"]) + 1))
     redactions, extra = {}, []
     for path in files:
         text = (repo / path).read_text(encoding="utf-8", errors="replace")
@@ -185,13 +200,15 @@ def _documents(cmap: dict, prof: dict, old: dict | None, changed: set[str]) -> l
     modules = [m for m in cmap["modules"] if m["name"] != "(root)"][:limit]
     wanted = MODEL_DOCS + [module_doc_id(m["name"]) for m in modules]
     old_docs = {d["id"]: d for d in (old or {}).get("documents", [])}
+    stale_modules = {module_doc_id(codemap.module_of(f)) for f in changed}
     docs = [{"id": "tree", "status": "written", "citations": []},
             {"id": "security", "status": "written", "citations": []}]
     for doc_id in wanted:
         prev = old_docs.get(doc_id)
         status = "pending"
         if prev and prev["status"] in ("written", "stale"):
-            status = "stale" if prev["status"] == "stale" or set(prev.get("citations", [])) & changed else "written"
+            hit = set(prev.get("citations", [])) & changed or doc_id in stale_modules
+            status = "stale" if prev["status"] == "stale" or hit else "written"
         docs.append({"id": doc_id, "status": status, "citations": (prev or {}).get("citations", [])})
     return docs
 
@@ -205,15 +222,15 @@ def brief(doc_id: str, cmap: dict) -> str:
     return BRIEFS["module"].format(name=name, files=", ".join(files))
 
 
-def _stage(on_stage, budget: Budget, name: str, skipped: list[dict]) -> bool:
-    """Report a stage start; return False when the budget is spent."""
-    if budget.remaining <= 0:
+def _stage(on_stage, start: float, seconds: float, name: str, skipped: list[dict]) -> bool:
+    """Report a stage start; return False when the budget of `seconds` since `start` is spent."""
+    if _used(start) >= seconds:
         skipped.append({"check": name, "reason": "profile time budget exceeded"})
         if on_stage:
-            on_stage(name, "skipped", budget.used)
+            on_stage(name, "skipped", _used(start))
         return False
     if on_stage:
-        on_stage(name, "running", budget.used)
+        on_stage(name, "running", _used(start))
     return True
 
 
@@ -224,35 +241,30 @@ def scan(repo: Path, profile: str = "standard", out: Path | None = None, on_stag
     pack = Path(out) if out else pack_dir_for(repo)
     pack.mkdir(parents=True, exist_ok=True)
     # Local only (never written back): lets read_file find the repository.
-    (pack / "repo_path.json").write_text(json.dumps({"path": str(repo)}), encoding="utf-8")
+    jsonio.write_json(pack / "repo_path.json", {"path": str(repo)}, indent=None)
     old = load_json(pack, "manifest.json")
-    budget, skipped = Budget(prof["budget_seconds"]), []
+    start, seconds, skipped = time.monotonic(), prof["budget_seconds"], []
 
-    _stage(on_stage, budget, "list", skipped)
+    _stage(on_stage, start, seconds, "list", skipped)
     files, skipped_paths = ingest.list_files(repo, prof)
     hashes = {f: ingest.sha256(repo / f) for f in files}
-    changed = {f for f, h in (old or {}).get("files", {}).items() if hashes.get(f) != h}
+    old_hashes = (old or {}).get("files", {})
+    changed = {f for f in old_hashes.keys() | hashes.keys() if old_hashes.get(f) != hashes.get(f)}
 
     findings = []
-    if _stage(on_stage, budget, "security", skipped):
-        findings, skipped_checks = security.scan(repo, prof["checks"], budget.remaining)
-        skipped += skipped_checks
-        # Scanners walk the whole folder; keep findings in files git lists (ignored files are noise).
+    if _stage(on_stage, start, seconds, "security", skipped):
         listed = set(files) | {s["path"] for s in skipped_paths}
-        findings = [{**f, "message": scrub_paths(f.get("message", ""), repo)}
-                    for f in findings if f["path"] in listed]
-        # Tool errors often quote absolute paths; packs must never carry them.
-        skipped = [{**s, "reason": scrub_paths(s["reason"], repo)} for s in skipped]
+        findings, skipped_checks = _security(repo, prof["checks"], listed, seconds - _used(start))
+        skipped += skipped_checks
     if on_stage:  # redaction always runs, whatever the budget: packs must never carry secrets
-        on_stage("redact", "running", budget.used)
+        on_stage("redact", "running", _used(start))
     redactions, builtin = _redact_files(repo, files, [f for f in findings if f["type"] == "secret"])
     findings = security.number(findings + builtin)
 
-    cmap = {"modules": [], "files": []}
-    if _stage(on_stage, budget, "codemap", skipped):
-        cmap = codemap.build_codemap(repo, files)
-    (pack / "codemap.json").write_text(json.dumps(cmap, indent=1), encoding="utf-8")
-    (pack / "findings.json").write_text(json.dumps(findings, indent=1), encoding="utf-8")
+    empty = {"modules": [], "files": []}
+    cmap = codemap.build_codemap(repo, files) if _stage(on_stage, start, seconds, "codemap", skipped) else empty
+    jsonio.write_json(pack / "codemap.json", cmap, indent=1)
+    jsonio.write_json(pack / "findings.json", findings, indent=1)
 
     manifest = {
         "pack_format_version": PACK_FORMAT_VERSION, "ragpack_version": __version__,
@@ -261,16 +273,25 @@ def scan(repo: Path, profile: str = "standard", out: Path | None = None, on_stag
         "writer": (old or {}).get("writer", {"kind": "none"}), "embedding_model": None,
         "files": hashes, "redactions": redactions, "skipped_checks": skipped,
         "skipped_paths": skipped_paths, "documents": _documents(cmap, prof, old, changed),
-        "budget": {"seconds": prof["budget_seconds"], "used": 0, "exceeded": False},
+        "budget": {"seconds": seconds, "used": 0, "exceeded": False},
     }
     _write_fixed_docs(pack, manifest, cmap, findings, skipped)
-    save_manifest(pack, manifest)
-    if _stage(on_stage, budget, "index", skipped):
+    with jsonio.locked(pack / "manifest.json"):
+        save_manifest(pack, manifest)
+    if _stage(on_stage, start, seconds, "index", skipped):
         from ragpack import index
         index.build(pack)
     from ragpack import registry
     registry.record(repo, pack, profile, rev["commit"])
-    return _finish(pack, budget, on_stage)
+    return _finish(pack, start, seconds, on_stage)
+
+
+def _security(repo: Path, checks: list[str], listed: set[str], seconds: float) -> tuple[list, list]:
+    findings, skipped = security.scan(repo, checks, seconds)
+    # Scanners walk the whole folder; keep findings in files git lists (ignored files are noise).
+    findings = [{**f, "message": scrub_paths(f.get("message", ""), repo)} for f in findings if f["path"] in listed]
+    # Tool errors often quote absolute paths; packs must never carry them.
+    return findings, [{**s, "reason": scrub_paths(s["reason"], repo)} for s in skipped]
 
 
 def _write_fixed_docs(pack: Path, manifest: dict, cmap: dict, findings: list, skipped: list) -> None:
@@ -283,12 +304,16 @@ def _write_fixed_docs(pack: Path, manifest: dict, cmap: dict, findings: list, sk
                        f"# {title}\n\n{body}")
 
 
-def _finish(pack: Path, budget: Budget, on_stage) -> dict:
-    manifest = load_manifest(pack)
-    manifest["budget"].update(used=budget.used, exceeded=budget.remaining < 0)
-    save_manifest(pack, manifest)
+def _finish(pack: Path, start: float, seconds: float, on_stage) -> dict:
+    used = _used(start)
+
+    def record_budget(manifest: dict) -> dict:
+        manifest["budget"].update(used=used, exceeded=used > seconds)
+        return manifest
+
+    jsonio.update_json(pack / "manifest.json", record_budget)
     if on_stage:
-        on_stage("done", "ok", budget.used)
+        on_stage("done", "ok", used)
     return summary(pack)
 
 
