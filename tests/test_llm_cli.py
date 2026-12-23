@@ -1,6 +1,7 @@
 import json
 
-from ragpack import cli, llm, pack as pk
+from ragpack import cli, llm
+from ragpack import pack as pk
 from ragpack.paths import pack_dir_for
 
 

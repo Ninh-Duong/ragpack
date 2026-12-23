@@ -3,7 +3,8 @@ import time
 
 import numpy as np
 
-from ragpack import evaluate, index, pack as pk, writeback
+from ragpack import evaluate, index, writeback
+from ragpack import pack as pk
 from ragpack.paths import pack_dir_for
 
 

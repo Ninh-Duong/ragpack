@@ -1,6 +1,6 @@
 import pytest
-
 from conftest import FAKE_AWS_KEY
+
 from ragpack import ingest, profiles
 from ragpack.redact import redact_text
 

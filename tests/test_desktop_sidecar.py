@@ -5,7 +5,8 @@ import types
 
 import pytest
 
-from ragpack import clients, pack as pk, registry, settings
+from ragpack import clients, registry, settings
+from ragpack import pack as pk
 
 
 @pytest.fixture

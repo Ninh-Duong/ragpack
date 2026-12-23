@@ -5,7 +5,9 @@ from pathlib import Path
 
 from mcp.server.mcpserver import MCPServer
 
-from ragpack import evaluate, index, pack as pk, profiles as prof, writeback
+from ragpack import evaluate, index, writeback
+from ragpack import pack as pk
+from ragpack import profiles as prof
 from ragpack.paths import data_dir, resolve_pack
 from ragpack.redact import redact_text
 

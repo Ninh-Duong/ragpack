@@ -3,7 +3,7 @@
 import json
 import re
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from ragpack import __version__, codemap, ingest, profiles, security
@@ -28,7 +28,7 @@ MAX_READ_LINES = 400
 
 
 def now() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+    return datetime.now(UTC).isoformat(timespec="seconds")
 
 
 def load_manifest(pack: Path) -> dict:

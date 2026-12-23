@@ -6,8 +6,7 @@ import re
 from collections import Counter
 from pathlib import Path
 
-from ragpack.pack import (CITATION, line_counts, load_json, load_manifest, read_document,
-                          save_manifest)
+from ragpack.pack import CITATION, line_counts, load_json, load_manifest, read_document, save_manifest
 from ragpack.paths import assets_dir
 
 EMBED_MODEL = "BAAI/bge-small-en-v1.5"

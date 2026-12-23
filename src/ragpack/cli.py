@@ -148,6 +148,7 @@ def cmd_open_citation(args):
     import os
     import shutil
     import subprocess
+
     from ragpack.pack import _repo_root, load_manifest
     from ragpack.paths import resolve_pack
     pack = resolve_pack(args.pack)

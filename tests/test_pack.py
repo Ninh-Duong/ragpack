@@ -1,9 +1,10 @@
 import json
 
 import pytest
-
 from conftest import FAKE_AWS_KEY
-from ragpack import codemap, pack as pk
+
+from ragpack import codemap
+from ragpack import pack as pk
 from ragpack.paths import pack_dir_for
 
 

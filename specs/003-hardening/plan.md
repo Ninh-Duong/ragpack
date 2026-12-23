@@ -64,7 +64,7 @@ graph LR
 ### Design decisions
 
 1. **Redaction (`redact.py`)**: `redact_text` gains block state: after a `-----BEGIN … PRIVATE KEY-----` line every line is redacted until the `-----END … PRIVATE KEY-----` line (inclusive) or end of text. `extra_lines` already takes a set of line numbers; callers expand ranges. New patterns (whole-line, as today):
-   - `url-credentials`: `[a-z][a-z0-9+.-]*://[^\s:/@]+:[^\s@/]{3,}@`
+   - `url-credentials`: `[a-z][a-z0-9+.-]*://[^:/@\s]+:[^@/\s]{3,}@`
    - `stripe-key`: `\b[rs]k_(live|test)_[A-Za-z0-9]{16,}`
    - `google-api-key`: `\bAIza[0-9A-Za-z_-]{35}`
    - `jwt`: `\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}`

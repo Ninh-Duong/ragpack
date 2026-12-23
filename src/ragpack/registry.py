@@ -4,7 +4,7 @@ import hashlib
 import json
 import shutil
 import subprocess
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from ragpack.paths import data_dir
@@ -38,7 +38,7 @@ def record(repo: Path, pack: Path, profile: str, revision: str | None) -> None:
     repo = repo.resolve()
     entries = [e for e in load() if e["path"] != str(repo)]
     entries.append({"path": str(repo), "name": repo.name, "pack": str(pack), "profile": profile,
-                    "last_scan": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                    "last_scan": datetime.now(UTC).isoformat(timespec="seconds"),
                     "revision": revision, "fingerprint": fingerprint(repo)})
     _save(entries)
 

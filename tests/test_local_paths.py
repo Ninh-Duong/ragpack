@@ -3,7 +3,8 @@
 import subprocess
 from pathlib import Path
 
-from ragpack import pack as pk, security, writeback
+from ragpack import pack as pk
+from ragpack import security, writeback
 from ragpack.paths import pack_dir_for
 from ragpack.redact import ABS_PATH, scrub_paths
 

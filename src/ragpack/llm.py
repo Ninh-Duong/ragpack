@@ -10,7 +10,7 @@ import urllib.request
 from pathlib import Path
 
 from ragpack import evaluate
-from ragpack.pack import (brief, load_json, load_manifest, read_file, write_doc)
+from ragpack.pack import brief, load_json, load_manifest, read_file, write_doc
 
 DEFAULT_MODELS = {"claude": "claude-opus-5-5", "ollama": "llama3.1"}
 CONTEXT_CHARS = 60_000
