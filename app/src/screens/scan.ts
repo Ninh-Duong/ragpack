@@ -5,7 +5,7 @@ import { announce, errorBox, esc, icon, severityBadge } from "../ui";
 
 interface Profile { max_files: number; max_bytes: number; checks: string[]; budget_seconds: number }
 const STAGES: Record<string, string> = { list: "List files", security: "Security checks", redact: "Redact secrets", codemap: "Code map",
-  index: "Search index", done: "Done" };
+  index: "Search index", done: "Done", "write docs": "Write documents with your model" };
 
 function profileCards(profiles: Record<string, Profile>): string {
   return Object.entries(profiles).map(([name, p]) => `<div class="radio-card">
@@ -17,6 +17,14 @@ function profileCards(profiles: Record<string, Profile>): string {
     </label></div>`).join("");
 }
 
+function docsResult(docs?: { doc_id: string; ok: boolean; error?: string; citation_errors?: string[] }[]): string {
+  if (!docs?.length) return "";
+  const failed = docs.filter((d) => !d.ok);
+  return `<p>Documents written by your model: ${docs.length - failed.length} of ${docs.length}.</p>` + (failed.length
+    ? `<ul>${failed.map((d) => `<li>${icon("x")} ${esc(d.doc_id)}: ${esc(d.error ?? (d.citation_errors ?? []).join(", "))}</li>`).join("")}</ul>`
+    : "");
+}
+
 function summaryCard(s: any): string {
   const sev = Object.entries(s.findings as Record<string, number>).filter(([, n]) => n > 0)
     .map(([k, n]) => `${severityBadge(k)} ${n}`).join(" ") || "No findings";
@@ -24,8 +32,9 @@ function summaryCard(s: any): string {
     <p>${s.files} files scanned (${s.skipped_paths} skipped) in ${s.budget.used}s of ${s.budget.seconds}s.</p>
     <p>Findings: ${sev}</p>
     <p>Checks skipped: ${esc(s.skipped_checks.map((c: any) => `${c.check} (${c.reason})`).join(", ") || "none")}</p>
-    <p>Documents waiting for a model or agent: ${s.pending.length}. Connect an agent on the Agents screen and ask it to
-       write the pending documents, or configure your own model in Settings.</p>
+    ${docsResult(s.documents)}
+    <p>Documents waiting for a model or agent: ${s.pending.length}.${s.pending.length ? ` Connect an agent on the Agents screen and ask it to
+       write the pending documents, or configure your own model in Settings.` : ""}</p>
     <div class="row"><button class="primary" id="open-pack">Open pack</button><button id="agents">Agents</button></div></div>`;
 }
 

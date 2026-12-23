@@ -8,7 +8,7 @@
 - The `ragpack` sidecar: a PyInstaller one-folder build (`ragpack/ragpack.exe` + `_internal/`) that is also the CLI and the MCP server.
 - `assets/`: gitleaks, osv-scanner and its offline vulnerability databases, Semgrep rules, the embedding model, tree-sitter parsers.
 
-It installs per user (no administrator rights). Upgrading keeps settings, the repository list and packs (they live in `%LOCALAPPDATA%\ragpack-data`, outside the install folder). Uninstalling removes program files only; scanned repositories and packs stay.
+It installs per user (no administrator rights). Upgrading keeps settings (older `settings.json` files with a `theme` key still load; the key is ignored), the repository list and packs (they live in `%LOCALAPPDATA%\ragpack-data`, outside the install folder). Uninstalling removes program files only; scanned repositories and packs stay.
 
 ## Build
 
@@ -19,7 +19,7 @@ pwsh scripts/build_installer.ps1          # assets, tests, sidecar, installer
 pwsh scripts/build_installer.ps1 -SkipAssets
 ```
 
-Output: `app/src-tauri/target/release/bundle/nsis/ragpack_<version>_x64-setup.exe`. The app icon is generated once from `app/icon-source.svg`.
+Output: `app/src-tauri/target/release/bundle/nsis/ragpack_<version>_x64-setup.exe`; the sidecar is also left in `dist/ragpack/ragpack.exe` for terminal checks (`dist/ragpack/ragpack.exe version`). The app icon is generated once from `app/icon-source.svg`.
 
 ## Versions
 

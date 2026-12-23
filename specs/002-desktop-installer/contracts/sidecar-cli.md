@@ -4,7 +4,9 @@ The app runs the bundled `ragpack` executable and parses JSON from stdout. These
 
 | Command | Output |
 |---|---|
-| `ragpack scan <repo> --profile <p> --json --progress` | one JSON line per stage `{"stage", "status", "elapsed"}`, then the summary object; the app cancels by killing the process |
+| `ragpack scan <repo> --profile <p> --json --progress [--no-generate]` | one JSON line per stage `{"stage", "status", "elapsed"}`, then the summary object; the app cancels by killing the process. With an own model configured (and no `--no-generate`) a `write docs` stage follows `done` and the summary adds `documents: [{"doc_id", "ok", "error"?, "citation_errors"}]`; model errors never change the exit code |
+| `ragpack generate <pack> [--provider] [--model] [--ollama-url] --json` | one result per document; defaults come from `settings.json` |
+| `ragpack eval <pack> [--provider] [--model] [--ollama-url] --json` | evaluation report; defaults come from `settings.json` |
 | `ragpack repos --json` | `[RepositoryEntry + status]` |
 | `ragpack repos --remove <path> [--delete-pack] --json` | `{"removed": true, "pack_deleted": bool}` |
 | `ragpack clients --json` | `[ClientConnection]` |

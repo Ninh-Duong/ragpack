@@ -7,10 +7,10 @@ The ragpack app (Windows first) is a thin Tauri window over the same `ragpack` c
 | Screen | What you do |
 |---|---|
 | Repositories | See every scanned repository with status (Up to date, Changed, Missing), last scan and profile; Open, Rescan, Remove, Locate. Refreshes every 30 seconds. |
-| New scan | Pick a folder, choose a profile (limits and time budget shown), follow progress by stage, cancel, read the summary. |
+| New scan | Pick a folder, choose a profile (limits and time budget shown), follow progress by stage, cancel, read the summary. With an own model set in Settings, a "Write documents with your model" stage follows and the summary lists each written or failed document. |
 | Pack | Tabs for Documents (Markdown with Mermaid diagrams; inferred statements marked; citations open the file), Folder tree, Findings, Evaluation. |
 | Agents | Connect or disconnect ragpack for Claude Code, Claude Desktop, Codex and Antigravity. |
-| Settings | Optional own model (Claude API key or local Ollama) and theme. |
+| Settings | Optional own model (Claude API key or local Ollama) and theme (kept by the app itself, not in `settings.json`). |
 
 ## Connecting agents
 
@@ -24,6 +24,10 @@ Connect edits only the `ragpack` entry of the client's configuration and keeps a
 | Antigravity | `%USERPROFILE%\.gemini\config\mcp_config.json` (`mcpServers.ragpack`) |
 
 The same works from a terminal: `ragpack clients`, `ragpack connect codex`, `ragpack disconnect codex`.
+
+## Own model
+
+By default the connected agent writes the pack's documents. When Settings names a provider (Claude or Ollama), every scan also writes the pending documents with that model, then rebuilds the search index. A model error (Ollama not running, a refusal, an API error) is shown per document; the scan itself still succeeds and the deterministic parts are kept. From a terminal: `ragpack settings set provider ollama`, `ragpack scan <repo>`; `ragpack scan --no-generate` skips the model. `ragpack generate` and `ragpack eval` use the same saved provider, model and Ollama URL unless `--provider`, `--model` or `--ollama-url` is given.
 
 ## Secrets
 

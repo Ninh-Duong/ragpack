@@ -23,7 +23,7 @@ Removing an entry deletes the pack only when the request says `delete_pack: true
 
 ## ModelSetting (`settings.json`)
 
-`{"provider": "none"|"claude"|"ollama", "model": "...", "ollama_url": "http://localhost:11434", "api_key_set": bool, "theme": "system"|"light"|"dark"}`. The API key itself lives only in the OS credential store under service `ragpack`, user `anthropic`.
+`{"provider": "none"|"claude"|"ollama", "model": "...", "ollama_url": "http://localhost:11434", "api_key_set": bool}`. Unknown keys from older files (such as `theme`) are ignored; the app keeps its theme in `localStorage`. The API key itself lives only in the OS credential store under service `ragpack`, user `anthropic`.
 
 ## Installation
 

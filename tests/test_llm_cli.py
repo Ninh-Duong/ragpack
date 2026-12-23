@@ -178,3 +178,63 @@ def test_evaluate_with_model_bad_json(sample_repo, monkeypatch):
         monkeypatch.setattr(llm, "complete", lambda *a, r=reply, **k: r)
         with pytest.raises(ValueError, match="not a JSON array of questions"):
             llm.evaluate_with_model(pack, "ollama", n=2)
+
+
+def _own_model(monkeypatch, fail: Exception | None = None):
+    from ragpack import settings
+    settings.set_value("provider", "ollama")
+    settings.set_value("model", "qwen3")
+    settings.set_value("ollama_url", "http://127.0.0.1:9")
+    calls = []
+
+    def fake_complete(prompt, provider, model=None, **kw):
+        calls.append((provider, model, kw.get("ollama_url")))
+        if fail:
+            raise fail
+        return "## About\n\nIt runs with make [Makefile:4-5]."
+
+    monkeypatch.setattr(llm, "complete", fake_complete)
+    return calls
+
+
+def test_scan_writes_docs_with_configured_model(sample_repo, monkeypatch, capsys):
+    calls = _own_model(monkeypatch)
+    assert cli.main(["scan", str(sample_repo), "--profile", "quick", "--json", "--progress"]) == 0
+    lines = [json.loads(line) for line in capsys.readouterr().out.strip().splitlines()]
+    assert [x["stage"] for x in lines[:-1]][-2:] == ["done", "write docs"]
+    summary = lines[-1]
+    assert summary["documents"] and all(r["ok"] for r in summary["documents"])
+    assert summary["pending"] == []
+    assert set(calls) == {("ollama", "qwen3", "http://127.0.0.1:9")}
+    man = pk.load_manifest(pack_dir_for(sample_repo))
+    assert man["writer"]["provider"] == "ollama"
+
+
+def test_scan_model_errors_do_not_fail_the_scan(sample_repo, monkeypatch, capsys):
+    import urllib.error
+    _own_model(monkeypatch, urllib.error.URLError("connection refused"))
+    assert cli.main(["scan", str(sample_repo), "--profile", "quick", "--json"]) == 0
+    summary = json.loads(capsys.readouterr().out)
+    assert summary["documents"] and not any(r["ok"] for r in summary["documents"])
+    assert all("connection refused" in r["error"] for r in summary["documents"])
+    assert summary["pending"]  # deterministic parts written, documents still pending
+
+
+def test_scan_no_generate_skips_the_model(sample_repo, monkeypatch, capsys):
+    calls = _own_model(monkeypatch)
+    assert cli.main(["scan", str(sample_repo), "--profile", "quick", "--json", "--no-generate"]) == 0
+    assert calls == [] and "documents" not in json.loads(capsys.readouterr().out)
+
+
+def test_generate_and_eval_default_to_settings(sample_repo, monkeypatch, capsys):
+    pk.scan(sample_repo, "quick")
+    calls = _own_model(monkeypatch)
+    assert cli.main(["generate", str(pack_dir_for(sample_repo)), "--json"]) == 0
+    assert set(calls) == {("ollama", "qwen3", "http://127.0.0.1:9")}
+    calls.clear()
+    seen = {}
+    monkeypatch.setattr(llm, "evaluate_with_model",
+                        lambda pack, provider, n, model, **kw: seen.update(p=provider, m=model, **kw)
+                        or {"score": 1, "supported": 1, "total": 1})
+    assert cli.main(["eval", str(pack_dir_for(sample_repo)), "--provider", "claude", "--model", "x"]) == 0
+    assert seen == {"p": "claude", "m": "x", "ollama_url": "http://127.0.0.1:9"}

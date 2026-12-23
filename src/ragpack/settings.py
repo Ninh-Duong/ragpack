@@ -6,9 +6,8 @@ from pathlib import Path
 from ragpack.paths import data_dir
 
 SERVICE, USER = "ragpack", "anthropic"
-DEFAULTS = {"provider": "none", "model": "", "ollama_url": "http://localhost:11434",
-            "api_key_set": False, "theme": "system"}
-CHOICES = {"provider": {"none", "claude", "ollama"}, "theme": {"system", "light", "dark"}}
+DEFAULTS = {"provider": "none", "model": "", "ollama_url": "http://localhost:11434", "api_key_set": False}
+CHOICES = {"provider": {"none", "claude", "ollama"}}
 
 
 def _file() -> Path:
@@ -17,7 +16,7 @@ def _file() -> Path:
 
 def load() -> dict:
     saved = json.loads(_file().read_text(encoding="utf-8")) if _file().is_file() else {}
-    return {**DEFAULTS, **saved}
+    return {**DEFAULTS, **{k: v for k, v in saved.items() if k in DEFAULTS}}  # drops retired keys (theme)
 
 
 def _save(s: dict) -> dict:
