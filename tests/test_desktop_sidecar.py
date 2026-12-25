@@ -1,4 +1,5 @@
 import json
+import shutil
 import sys
 import tomllib
 import types
@@ -6,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from ragpack import clients, jsonio, registry, settings
+from ragpack import cli, clients, jsonio, registry, settings
 from ragpack import pack as pk
 
 
@@ -29,6 +30,27 @@ def test_registry_status_and_remove(sample_repo):
     assert registry.remove(str(sample_repo)) == {"removed": True, "pack_deleted": False}
     assert registry.list_repos() == []
     assert Path(pack).is_dir()  # pack kept unless delete_pack
+
+
+def test_repos_remove_says_what_happened_to_the_data(sample_repo, capsys):
+    pack = Path(pk.scan(sample_repo, "quick")["pack"])
+    remove = ["repos", "--remove", str(sample_repo)]
+    assert cli.main(remove) == 0
+    assert f"Its data is kept: {pack}" in capsys.readouterr().out and pack.is_dir()
+    pk.scan(sample_repo, "quick")
+    assert cli.main([*remove, "--delete-pack"]) == 0
+    assert f"Its data is deleted: {pack}" in capsys.readouterr().out and not pack.exists()
+    pk.scan(sample_repo, "quick")
+    shutil.rmtree(pack)
+    assert cli.main([*remove, "--delete-pack"]) == 0
+    assert "There was no data left" in capsys.readouterr().out
+
+
+def test_repos_remove_names_the_folder_of_an_outside_pack(sample_repo, tmp_path, capsys):
+    pk.scan(sample_repo, "quick", tmp_path / "mine")
+    assert cli.main(["repos", "--remove", str(sample_repo)]) == 0
+    text = capsys.readouterr().out
+    assert f"stays in the folder {tmp_path / 'mine'}" in text and "no longer lists it" in text
 
 
 def test_registry_missing(sample_repo):

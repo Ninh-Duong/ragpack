@@ -8,7 +8,11 @@ The app runs the bundled `ragpack` executable and parses JSON from stdout. These
 | `ragpack generate <pack> [--provider] [--model] [--ollama-url] --json` | one result per document; defaults come from `settings.json` |
 | `ragpack eval <pack> [--provider] [--model] [--ollama-url] --json` | evaluation report; defaults come from `settings.json` |
 | `ragpack repos --json` | `[RepositoryEntry + status]` |
-| `ragpack repos --remove <path> [--delete-pack] --json` | `{"removed": true, "pack_deleted": bool}` |
+| `ragpack repos --remove <path> [--delete-pack] --json` | `{"removed": true, "pack_deleted": bool}`; `pack_deleted` is false when there was no data left. When the data cannot be deleted: exit 1, `{"error", "left"}`, and the entry stays |
+| `ragpack storage [<pack>] --json` | data folder with all packs, or one `PackInfo` |
+| `ragpack open-folder [<pack>] --json` | `{"opened": path}` |
+| `ragpack copy <pack> <folder> [--docs-only] [--open] --json` | `{"path", "files", "bytes", "not_written", "stale"}` |
+| `ragpack delete <pack> --yes --json` | `{"deleted": true, "bytes": n}`, with `"kept": [names]` when a folder chosen with `--out` stays because it holds other files, and `"entry_kept": true` when only the list entry could not be removed; on failure exit 1 and `{"error", "left"}` |
 | `ragpack clients --json` | `[ClientConnection]` |
 | `ragpack connect <client> --json` | `{"client", "status", "backup", "restart_needed": true}` |
 | `ragpack disconnect <client> --json` | `{"client", "status"}` |
@@ -20,3 +24,5 @@ The app runs the bundled `ragpack` executable and parses JSON from stdout. These
 | `ragpack open-citation <pack> <path:line>` | opens the file at that line in the system default editor |
 
 `<client>` is `claude-code`, `claude-desktop`, `codex` or `antigravity`.
+
+The storage commands and `PackInfo` are defined in [feature 011](../../011-pack-storage/contracts/cli.md).

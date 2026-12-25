@@ -3,6 +3,7 @@
 // the app (Tauri ends its child processes on exit). Screens show it with mountRun and watchRun.
 import { navigate } from "./main";
 import { run, stream, Stream } from "./sidecar";
+import { mountLocation } from "./storage";
 import { announce, errorBox, esc, icon, severityBadge, statusBadge } from "./ui";
 
 // ---- Writers ----
@@ -60,7 +61,7 @@ function writerCard(w: Writer, s: WriterSettings, checked: boolean): string {
   return `<div class="radio-card">
     <input type="radio" name="writer" id="w-${esc(w.id)}" value="${esc(w.id)}" ${checked ? "checked" : ""} ${ready ? "" : "disabled"}>
     <label class="card" for="w-${esc(w.id)}"><strong>${esc(w.id === "none" ? SCAN_ONLY.name : w.name)}</strong>
-      ${w.id === "claude-code" ? `<span class="tag">Recommended</span>` : ""}
+      ${w.id === "claude-code" ? `<div><span class="tag">Recommended</span></div>` : ""}
       <div class="muted">${esc(about(w, s))}</div>
       ${w.id === "none" ? "" : `<div>${statusBadge(w.state)}</div>`}
       ${ready || !w.hint ? "" : `<div>${esc(w.hint)}</div>`}</label></div>`;
@@ -349,7 +350,8 @@ function endedBody(r: WriteRun, where: "scan" | "pack"): string {
       : remaining(r) ? `<p>${plural(remaining(r))} still to be written.</p>` : "";
   return `<div class="card">${r.error ? errorBox(r.error) : ""}
     ${r.kind === "scan" && r.state === "finished" ? scanFacts(r.result) : ""}${docs}
-    ${where === "scan" && r.pack ? `<div class="row"><button type="button" class="primary" data-open>Open pack</button></div>
+    ${where === "scan" && r.pack ? `<div class="stack"><div data-location></div>
+      <div class="row"><button type="button" class="primary" data-open>Open pack</button></div></div>
       <div data-more></div>` : ""}</div>`;
 }
 
@@ -394,6 +396,8 @@ export function mountRun(host: HTMLElement, where: "scan" | "pack", pack?: strin
     if (hadFocus) heading.focus();
     body.innerHTML = endedBody(r, where);
     body.querySelector("[data-open]")?.addEventListener("click", () => navigate("pack", r.pack));
+    const location = body.querySelector<HTMLElement>("[data-location]");
+    if (location) mountLocation(location, r.pack!, { copy: false });
     const more = body.querySelector<HTMLElement>("[data-more]");
     if (more) mountWrite(more, r.pack!, r.name, remaining(r), false);
     markSeen(r);

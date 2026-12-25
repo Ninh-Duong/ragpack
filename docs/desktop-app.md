@@ -6,11 +6,11 @@ The ragpack app (Windows first) is a thin Tauri window over the same `ragpack` c
 
 | Screen | What you do |
 |---|---|
-| Repositories | See every scanned repository with status (Up to date, Changed, Missing), last scan and profile; Open, Rescan, Remove, Locate. Refreshes every 30 seconds. |
-| New scan | Pick a folder, a profile (limits and time budget shown) and who writes the documents, then press Start scan once. Follow the scan stages and each document, cancel, read the result. |
-| Pack | Tabs for Documents (Markdown with Mermaid diagrams; inferred statements marked; citations open the file), Folder tree, Findings, Evaluation. **Write documents (n)** writes what is unwritten or stale. |
+| Repositories | See every scanned repository with status (Up to date, Changed, Missing), last scan and profile; Open, Rescan, Remove, Locate. Remove asks whether to keep or delete the data. Refreshes every 30 seconds. |
+| New scan | Pick a folder, a profile (limits and time budget shown) and who writes the documents, then press Start scan once. Follow the scan stages and each document, cancel, read the result and open its folder. |
+| Pack | Tabs for Documents (Markdown with Mermaid diagrams; inferred statements marked; citations open the file), Folder tree, Findings (grouped by file), Evaluation. **Write documents (n)** writes what is unwritten or stale. **Save a copy** saves the pack elsewhere. |
 | Agents | Connect or disconnect ragpack for Claude Code, Claude Desktop, Codex and Antigravity. |
-| Settings | Optional own model (Claude API key or local Ollama) and theme (kept by the app itself, not in `settings.json`). |
+| Settings | Optional own model (Claude API key or local Ollama), storage, and theme (kept by the app itself, not in `settings.json`). |
 
 ## Connecting agents
 
@@ -54,6 +54,31 @@ ragpack settings set writer claude-code           # default for later runs
 ```
 
 With no writer saved, `ragpack scan` uses the own model when Settings names one. `ragpack eval` always uses the own model.
+
+## Findings
+
+Findings are grouped by file, the most severe first. A secret finding is a suspicion to check: its value is hidden in the app and from AI. Findings in test files are marked; those of the general rules count as Low there. What is reported and what is not: [security.md](security.md).
+
+## Where the data is
+
+Packs are stored in the data folder, not in the repository. The scan result, the pack and Settings show the path, with **Copy path** and **Open folder**.
+
+- **Save a copy** makes a new folder where you choose. *Documents only* holds the Markdown files and a start page. *Everything* also holds the search data and findings, and `ragpack query <copy> "..."` works on it. A copy does not contain the location of the repository on your computer.
+- **Remove** on Repositories either takes the repository off the list and keeps the data, or deletes the data. The repository itself is never changed.
+- A deletion is reported only when the data is gone. When another program uses the folder, nothing is deleted and the app says so.
+- **Storage** in Settings lists packs that are no longer on the list, and entries whose data is missing.
+- A pack that is being scanned or written cannot be copied or deleted.
+
+From a terminal:
+
+```sh
+ragpack storage                             # data folder, packs and sizes
+ragpack open-folder <repo or pack>
+ragpack copy <repo or pack> <folder>        # add --docs-only for the documents
+ragpack delete <repo or pack>               # asks first; --yes in scripts
+```
+
+Agents connected through MCP cannot delete packs.
 
 ## Secrets
 

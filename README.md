@@ -20,6 +20,14 @@ uv run ragpack scan path/to/repo --profile quick --writer claude-code   # or --w
 uv run ragpack query path/to/repo "how do I run this project?"
 ```
 
+Packs are kept outside the repository. To find, copy or delete one:
+
+```sh
+uv run ragpack storage                                      # where packs are, and their size
+uv run ragpack copy path/to/repo path/to/folder --docs-only  # Markdown files to read elsewhere
+uv run ragpack delete path/to/repo
+```
+
 ## Connect an AI agent (MCP)
 
 Add this server to your MCP client, then ask the agent to scan the repository and write the pending documents:

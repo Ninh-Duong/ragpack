@@ -54,6 +54,7 @@ flowchart TD
 | `index.py` | chunks, embeddings, hybrid search, `llms.txt` |
 | `evaluate.py` | `eval_check`, `eval_record` |
 | `bench.py` | offline benchmark over `bench/` samples: Recall@k, MRR, SC-004-style score, Existence Ratio (development only) |
+| `storage.py` | where packs are, their size, copies and deletion |
 | `writeback.py` | patch builder |
 | `agentfiles.py` | AGENTS.md, SKILL.md, module rules and the optional root pointer for write-back |
 | `exports.py` | `findings.sarif` (SARIF 2.1.0) and `sbom.cdx.json` (CycloneDX from osv-scanner) |
