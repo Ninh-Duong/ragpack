@@ -15,7 +15,7 @@ flowchart TD
   I --> P[(RAG Pack)]
   P --> A{who writes the prose docs?}
   A -->|default| M[agent via MCP: read_file, write_doc]
-  A -->|optional| O[ragpack generate: Claude or Ollama]
+  A -->|optional| O[ragpack scan or generate: Claude Code, Claude API or Ollama]
   M --> V[citation check, inferred labels, Mermaid and support checks, range anchors]
   O --> V
   V --> P
@@ -59,7 +59,8 @@ flowchart TD
 | `exports.py` | `findings.sarif` (SARIF 2.1.0) and `sbom.cdx.json` (CycloneDX from osv-scanner) |
 | `steering.py` | reads `ragpack.toml`; steering for briefs, extra pages, output language |
 | `tokens.py` | token counts (bundled tokenizer or estimate) and `max_tokens` budgets |
-| `llm.py` | optional own model (Claude SDK, Ollama HTTP) |
+| `llm.py` | write runs: context, retries, events, own model (Claude SDK, Ollama HTTP) |
+| `writers.py` | who can write; runs Claude Code without tools in a process tree that ends with ragpack |
 | `cli.py`, `mcp_server.py` | the two entry points |
 
 ## Principles in code

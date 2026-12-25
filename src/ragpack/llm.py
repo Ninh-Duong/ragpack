@@ -1,4 +1,4 @@
-"""Optional own model: write pending documents and run self-evaluation without an agent.
+"""Write pending documents with Claude Code or an own model, and self-evaluate with an own model.
 
 Claude goes through the official SDK (`pip install ragpack[claude]`); Ollama through its local HTTP API.
 Everything sent to a model is read with read_file, so it is already secret-redacted.
@@ -8,14 +8,21 @@ import json
 import math
 import re
 import urllib.request
+from collections import deque
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from pathlib import Path
 
-from ragpack import evaluate
-from ragpack.pack import load_json, load_manifest, read_file, steered_brief, write_doc
+from ragpack import evaluate, jsonio, writers
+from ragpack.pack import MAX_READ_LINES, line_counts, load_json, load_manifest, read_file, repo_root, steered_brief, write_doc
 
 DEFAULT_MODELS = {"claude": "claude-opus-5-5", "ollama": "llama3.1"}
 CONTEXT_CHARS = 60_000
 FILE_CHARS = 8_000
+CLAUDE_CODE = "claude-code"
+AGENT_CONTEXT_CHARS = 400_000  # Claude Code takes large prompts; big modules are poorly served by 60,000
+AGENT_FILE_CHARS = 40_000
+AGENT_WORKERS = 3
+MAX_NAMED_FILES = 100
 
 WRITE_PROMPT = """You are documenting a software repository for AI agents that will work on it.
 Write the "{doc_id}" document. Brief: {brief}
@@ -25,6 +32,7 @@ Rules:
 - After every factual sentence or list item, cite its source as [path:start-end] using the line
   numbers shown below, or [path] for a whole file. Only cite files shown below.
 - If something cannot be supported by the files, say so briefly instead of guessing.
+- If files are listed as left out or shown in part, say briefly what the document does not cover.
 - Output only the document body.
 
 Code map (modules): {modules}
@@ -96,36 +104,168 @@ def _relevant_files(doc_id: str, cmap: dict) -> list[str]:
     return [f["path"] for f in picked]
 
 
-def _context(pack: Path, paths: list[str]) -> str:
-    parts, used = [], 0
+def _read(pack: Path, path: str, limit: int) -> str:
+    """The first `limit` characters of a file; read_file returns at most MAX_READ_LINES lines a call."""
+    text = page = read_file(pack, path)
+    while len(text) < limit and page.count("\n") + 1 == MAX_READ_LINES:
+        page = read_file(pack, path, text.count("\n") + 2)
+        text += f"\n{page}" if page else ""
+    return text[:limit]
+
+
+def _named(label: str, names: list[str]) -> str:
+    more = f" and {len(names) - MAX_NAMED_FILES} more" if len(names) > MAX_NAMED_FILES else ""
+    return f"\n\n{label}: {', '.join(names[:MAX_NAMED_FILES])}{more}." if names else ""
+
+
+def _context(pack: Path, paths: list[str], total: int = CONTEXT_CHARS, per_file: int = FILE_CHARS) -> str:
+    """Redacted text of the files that fit, in order, then the names of the files that were cut or left out."""
+    root, counts = repo_root(pack), line_counts(pack)
+    parts, cut, left_out, room = [], [], [], total
     for path in paths:
-        text = read_file(pack, path)[:FILE_CHARS]
-        if used + len(text) > CONTEXT_CHARS:
-            break
+        # The size on disk rules out most files that do not fit without reading and redacting them.
+        text = _read(pack, path, per_file) if min((root / path).stat().st_size, per_file) <= room else None
+        if text is None or len(text) > room:
+            left_out.append(path)
+            continue
         parts.append(f"### {path}\n{text}")
-        used += len(text)
-    return "\n\n".join(parts)
+        room -= len(text)
+        shown = text.count("\n") + 1
+        if len(text) == per_file or shown < counts.get(path, 0):
+            cut.append(f"{path} (up to line {shown} of {counts.get(path, shown)})")
+    return ("\n\n".join(parts) + _named("Files shown only in part", cut)
+            + _named("Files left out for lack of space (do not cite them)", left_out))
 
 
-def generate(pack: Path, provider: str, model: str | None = None, **kw) -> list[dict]:
-    """Write every pending or stale document; retry once with the citation errors."""
-    cmap = load_json(pack, "codemap.json")
+# ---------- write run ----------
+
+def _answer(prompt: str, provider: str, model: str | None, kw: dict) -> tuple[str, dict]:
+    """(document text, writer entry for the manifest)."""
+    if provider == CLAUDE_CODE:
+        text, used = writers.claude_code(prompt)
+        writer = {"kind": "agent", "name": CLAUDE_CODE, **({"model": used} if used else {})}
+    else:
+        text = complete(prompt, provider, model, **kw)
+        writer = {"kind": "own-model", "provider": provider, "model": model or DEFAULT_MODELS[provider]}
+    if not text.strip():
+        raise RuntimeError("the model returned an empty answer")
+    return text, writer
+
+
+def _write_one(pack: Path, cmap: dict, doc_id: str, provider: str, model: str | None, kw: dict) -> dict:
+    """Write one document; retry once with the citation errors. The status is what write_doc reports."""
     modules = ", ".join(f"{m['name']} ({m['files']} files)" for m in cmap["modules"])
-    writer = {"kind": "own-model", "provider": provider, "model": model or DEFAULT_MODELS[provider]}
-    results = []
-    for d in [d for d in load_manifest(pack)["documents"] if d["status"] in ("pending", "stale")]:
-        prompt = WRITE_PROMPT.format(doc_id=d["id"], brief=steered_brief(d["id"], cmap, pack), modules=modules,
-                                     files=_context(pack, _relevant_files(d["id"], cmap)))
-        title = d["id"].split("/")[-1].replace("-", " ").capitalize()
+    sizes = (AGENT_CONTEXT_CHARS, AGENT_FILE_CHARS) if provider == CLAUDE_CODE else (CONTEXT_CHARS, FILE_CHARS)
+    prompt = WRITE_PROMPT.format(doc_id=doc_id, brief=steered_brief(doc_id, cmap, pack), modules=modules,
+                                 files=_context(pack, _relevant_files(doc_id, cmap), *sizes))
+    title = doc_id.split("/")[-1].replace("-", " ").capitalize()
+    result = write_doc(pack, doc_id, title, *_answer(prompt, provider, model, kw))
+    if not result["ok"]:
+        fix = f"{prompt}\n\nYour previous answer had invalid citations: {result['citation_errors']}. Rewrite it."
+        result = write_doc(pack, doc_id, title, *_answer(fix, provider, model, kw))
+    if result["ok"]:
+        return {**result, "status": "written"}
+    count = len(result["citation_errors"])  # the errors quote the answer, so the message only counts them
+    return {**result, "status": "failed", "error": f"{count} invalid citations or diagrams after a second try"}
+
+
+def reason(e: Exception) -> str:
+    """Error text that is safe to show: no local path, and only the type of an error we did not expect."""
+    if isinstance(e, OSError) and e.filename and e.strerror:
+        return e.strerror
+    known = isinstance(e, (RuntimeError, OSError)) or type(e) is ValueError or type(e).__module__.startswith("anthropic")
+    return (str(e) if known else "") or type(e).__name__
+
+
+def _not_written(status: str, error: str) -> dict:
+    return {"ok": False, "citation_errors": [], "inferred_items": 0, "status": status, "error": error}
+
+
+def _outcome(future: Future) -> tuple[dict, str | None]:
+    """(result of one document, reason to stop the run or None)."""
+    try:
+        return future.result(), None
+    except writers.WriterStopped as e:
+        return _not_written("skipped", str(e)), str(e)
+    except (RuntimeError, OSError) as e:  # time limit, refusal, token limit, model unreachable: go on
+        return _not_written("failed", reason(e)), None
+    except Exception as e:  # noqa: BLE001 - e.g. a rejected API key: every other document would fail too
+        return _not_written("failed", reason(e)), reason(e)
+
+
+class _Run:
+    """Results and events of one write run. Only the calling thread uses it, so events never interleave."""
+
+    def __init__(self, doc_ids: list[str], on_event=None):
+        self.ids, self.on_event, self.results = doc_ids, on_event or (lambda event: None), {}
+
+    def event(self, doc_id: str, status: str, error: str | None = None) -> None:
+        self.on_event({"event": "document", "doc_id": doc_id, "status": status, "done": len(self.results),
+                       "total": len(self.ids), **({"error": error} if error else {})})
+
+    def finish(self, doc_id: str, result: dict) -> None:
+        self.results[doc_id] = {"doc_id": doc_id, **result}
+        self.event(doc_id, result["status"], result.get("error"))
+
+    def close(self, stopped: str | None) -> list[dict]:
+        """Skip what was not started; results in document order."""
+        for doc_id in self.ids:
+            if doc_id not in self.results:
+                self.finish(doc_id, _not_written("skipped", stopped or "not started"))
+        return [self.results[doc_id] for doc_id in self.ids]
+
+    def write_all(self, write, workers: int) -> list[dict]:
+        """Call write(doc_id) for each document, `workers` at a time, until one of them stops the run."""
+        queue, active, stopped = deque(self.ids), {}, None
+        pool = ThreadPoolExecutor(workers)
         try:
-            result = write_doc(pack, d["id"], title, complete(prompt, provider, model, **kw), writer)
-            if not result["ok"]:
-                fix = f"{prompt}\n\nYour previous answer had invalid citations: {result['citation_errors']}. Rewrite it."
-                result = write_doc(pack, d["id"], title, complete(fix, provider, model, **kw), writer)
-        except (RuntimeError, OSError) as e:  # refusal, token limit, missing SDK, model unreachable: go on
-            result = {"ok": False, "citation_errors": [], "inferred_items": 0, "error": str(e)}
-        results.append({"doc_id": d["id"], **result})
-    return results
+            while active or (queue and not stopped):
+                while queue and not stopped and len(active) < workers:
+                    doc_id = queue.popleft()
+                    self.event(doc_id, "running")
+                    active[pool.submit(write, doc_id)] = doc_id
+                for future in wait(active, timeout=1, return_when=FIRST_COMPLETED).done:  # timeout: Ctrl+C works
+                    result, stop = _outcome(future)
+                    stopped = stopped or stop
+                    self.finish(active.pop(future), result)
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
+        return self.close(stopped)
+
+
+def skip_all(doc_ids: list[str], why: str, on_event=None) -> list[dict]:
+    """Report every document as skipped, for a run that cannot start."""
+    return _Run(doc_ids, on_event).close(why)
+
+
+BUSY = "another run is already writing documents for this pack; wait for it or cancel it"
+
+
+def refuse_while_writing(pack: Path) -> None:
+    """Raise ValueError while a write run holds the pack: a rescan would change what it is documenting."""
+    if not pack.is_dir():
+        return
+    try:
+        with jsonio.locked(pack / "write-run", timeout=0):
+            pass
+    except jsonio.LockedError:
+        raise ValueError(BUSY)
+
+
+def generate(pack: Path, provider: str, model: str | None = None, on_event=None, **kw) -> list[dict]:
+    """Write every pending or stale document with Claude Code ("claude-code") or an own model; one run per pack.
+
+    on_event gets one dict per document change, always from the calling thread. Errors stay per document."""
+    if provider != CLAUDE_CODE and provider not in DEFAULT_MODELS:
+        raise ValueError(f"unknown provider {provider!r}")
+    try:
+        with jsonio.locked(pack / "write-run", timeout=0):
+            cmap = load_json(pack, "codemap.json")
+            todo = [d["id"] for d in load_manifest(pack)["documents"] if d["status"] in ("pending", "stale")]
+            return _Run(todo, on_event).write_all(lambda doc_id: _write_one(pack, cmap, doc_id, provider, model, kw),
+                                                  AGENT_WORKERS if provider == CLAUDE_CODE else 1)
+    except jsonio.LockedError:
+        raise ValueError(BUSY)
 
 
 QUESTION_PROMPT = """Write {n} questions a developer new to this repository would ask, each answerable

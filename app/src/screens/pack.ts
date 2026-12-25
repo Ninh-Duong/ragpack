@@ -1,8 +1,11 @@
 import { marked } from "marked";
 import { run } from "../sidecar";
 import { errorBox, esc, severityBadge, statusBadge } from "../ui";
+import { activeRun, mountRun, mountWrite, watchRun } from "../writing";
 
 interface Show { manifest: any; documents: Record<string, { status: string; meta?: any; body?: string }>; findings: any[]; eval: any }
+/** What the screen shows; `data` is replaced while documents are being written. */
+interface View { pack: string; data: Show; doc?: string; show?: (id: string, quiet?: boolean) => Promise<void> }
 
 const CITE = /\[([^\[\]\s:]+)(?::(\d+)(?:-(\d+))?)?\](?!\()/g;
 
@@ -31,16 +34,35 @@ async function renderMermaid(container: HTMLElement): Promise<void> {
   }
 }
 
-function documentsTab(data: Show, panel: HTMLElement, pack: string): void {
-  const ids = Object.keys(data.documents);
+/** The status in the pack, or what the run is doing with the document right now. */
+function docStatus(v: View, id: string): string {
+  const status = v.data.documents[id].status;
+  const run = activeRun(v.pack);
+  if (!run) return status === "pending" ? "not-written" : status;
+  const now = run.docs.get(id)?.status;
+  return now === "running" ? "writing" : now ?? status;
+}
+
+function missingDoc(v: View, id: string): string {
+  const text = { writing: "This document is being written now.", pending: "This document waits for its turn.",
+    written: "This document was just written. Loading it..." }[docStatus(v, id)]
+    ?? (activeRun(v.pack) ? "This document was not written in this run; the reason is shown above."
+      : "Not written yet. Use Write documents above.");
+  return `<h2>${esc(id)}</h2><p>${text}</p>`;
+}
+
+function documentsTab(v: View, panel: HTMLElement): void {
+  const ids = Object.keys(v.data.documents);
   panel.innerHTML = `<div class="split"><ul class="doclist">${ids.map((id) => `<li><button data-doc="${esc(id)}">
-    <span>${esc(id)}</span>${statusBadge(data.documents[id].status)}</button></li>`).join("")}</ul>
+    <span>${esc(id)}</span><span data-badge>${statusBadge(docStatus(v, id))}</span></button></li>`).join("")}</ul>
     <article class="doc" id="doc" aria-live="polite"></article></div>`;
-  const show = async (id: string) => {
-    const d = data.documents[id];
+  const show = v.show = async (id: string, quiet = false) => {
+    v.doc = id;
+    const d = v.data.documents[id];
     const doc = panel.querySelector<HTMLElement>("#doc")!;
-    doc.innerHTML = d.body ? renderMarkdown(d.body, data.manifest.files)
-      : `<h2>${esc(id)}</h2><p>Waiting for a model or agent. Ask a connected agent: "Use ragpack to write the pending documents."</p>`;
+    doc.setAttribute("aria-live", quiet ? "off" : "polite");  // a document loaded by the run is not read out
+    doc.innerHTML = d.body ? renderMarkdown(d.body, v.data.manifest.files) : missingDoc(v, id);
+    doc.dataset.text = d.body ? "" : missingDoc(v, id);
     await renderMermaid(doc);
   };
   panel.addEventListener("click", async (e) => {
@@ -50,10 +72,55 @@ function documentsTab(data: Show, panel: HTMLElement, pack: string): void {
     const cite = t.closest<HTMLAnchorElement>("a[data-cite]");
     if (cite) {
       e.preventDefault();
-      await run(["open-citation", pack, cite.dataset.cite!]).catch((err) => panel.insertAdjacentHTML("afterbegin", errorBox(err.message)));
+      await run(["open-citation", v.pack, cite.dataset.cite!]).catch((err) => panel.insertAdjacentHTML("afterbegin", errorBox(err.message)));
     }
   });
-  show(ids.find((id) => data.documents[id].body && id === "overview") ?? ids[0]);
+  show(v.doc && v.data.documents[v.doc] ? v.doc : ids.find((id) => v.data.documents[id].body && id === "overview") ?? ids[0]);
+}
+
+const unwritten = (data: Show) => Object.values(data.documents).filter((d) => d.status === "pending" || d.status === "stale").length;
+
+/** Keeps the screen in step with a run of this pack: labels at once, documents as they are written. */
+function followRun(v: View, main: HTMLElement, select: () => void): void {
+  const write = main.querySelector<HTMLElement>("#write")!;
+  let active = !!activeRun(v.pack);
+  let written = 0;
+  let request = 0;
+  const labels = () => {
+    main.querySelectorAll<HTMLElement>("button[data-doc]").forEach((b) => {
+      const html = statusBadge(docStatus(v, b.dataset.doc!));
+      const badge = b.querySelector<HTMLElement>("[data-badge]")!;
+      if (badge.innerHTML !== html) badge.innerHTML = html;
+    });
+    const doc = main.querySelector<HTMLElement>("#doc");
+    if (doc && v.doc && !v.data.documents[v.doc].body) {
+      const html = missingDoc(v, v.doc);
+      if (doc.dataset.text !== html) {
+        doc.innerHTML = html;
+        doc.dataset.text = html;
+      }
+    }
+  };
+  const reload = async () => {
+    const mine = ++request;
+    const next = await run<Show>(["show", v.pack]).catch(() => undefined);
+    if (!next || mine !== request || !write.isConnected) return;
+    const before = v.data;
+    v.data = next;
+    if (!activeRun(v.pack)) mountWrite(write, v.pack, next.manifest.repo.name, unwritten(next), true);
+    if (Object.keys(before.documents).join() !== Object.keys(next.documents).join()) return select();
+    labels();
+    const id = v.doc;
+    if (id && main.querySelector("#doc") && before.documents[id].body !== next.documents[id].body) await v.show!(id, true);
+  };
+  watchRun(write, () => {
+    const r = activeRun(v.pack);
+    const now = r ? [...r.docs.values()].filter((d) => d.status === "written").length : 0;
+    if (r || active) labels();
+    if ((active && !r) || now > written) reload();
+    active = !!r;
+    written = now;
+  });
 }
 
 function findingsTab(data: Show, panel: HTMLElement): void {
@@ -86,10 +153,14 @@ export async function renderPack(main: HTMLElement, pack?: string): Promise<void
   const tabs = { docs: "Documents", tree: "Folder tree", findings: "Findings", eval: "Evaluation" };
   main.innerHTML = `<h1>${esc(data.manifest.repo.name)}</h1>
     <p class="muted">Revision ${esc(String(data.manifest.revision.commit ?? "none").slice(0, 10))} · profile ${esc(data.manifest.profile)}</p>
+    <div id="write"></div><div id="run"></div>
     <div class="tabs" role="tablist">${Object.entries(tabs).map(([k, v], i) =>
       `<button role="tab" id="tab-${k}" aria-controls="panel" aria-selected="${i === 0}" data-tab="${k}">${v}</button>`).join("")}</div>
     <section id="panel" role="tabpanel"></section>`;
+  const v: View = { pack: pack!, data };
+  let tabShown = "docs";
   const select = (k: string) => {
+    tabShown = k;
     main.querySelectorAll<HTMLElement>("[role=tab]").forEach((t) => {
       t.setAttribute("aria-selected", String(t.dataset.tab === k));
       t.tabIndex = t.dataset.tab === k ? 0 : -1;  // roving tabindex
@@ -98,10 +169,10 @@ export async function renderPack(main: HTMLElement, pack?: string): Promise<void
     const fresh = panel.cloneNode(false) as HTMLElement;  // drop listeners from the previous tab
     fresh.setAttribute("aria-labelledby", `tab-${k}`);
     panel.replaceWith(fresh);
-    if (k === "docs") documentsTab(data, fresh, pack!);
-    else if (k === "tree") { fresh.innerHTML = `<article class="doc">${renderMarkdown(data.documents.tree?.body ?? "", data.manifest.files)}</article>`; renderMermaid(fresh); }
-    else if (k === "findings") findingsTab(data, fresh);
-    else evalTab(data, fresh);
+    if (k === "docs") documentsTab(v, fresh);
+    else if (k === "tree") { fresh.innerHTML = `<article class="doc">${renderMarkdown(v.data.documents.tree?.body ?? "", v.data.manifest.files)}</article>`; renderMermaid(fresh); }
+    else if (k === "findings") findingsTab(v.data, fresh);
+    else evalTab(v.data, fresh);
   };
   const tablist = main.querySelector<HTMLElement>(".tabs")!;
   tablist.addEventListener("click", (e) => {
@@ -116,4 +187,7 @@ export async function renderPack(main: HTMLElement, pack?: string): Promise<void
     select(next.dataset.tab!);
   });
   select("docs");
+  mountWrite(main.querySelector<HTMLElement>("#write")!, v.pack, data.manifest.repo.name, unwritten(data), true);
+  mountRun(main.querySelector<HTMLElement>("#run")!, "pack", v.pack);
+  followRun(v, main, () => select(tabShown));
 }

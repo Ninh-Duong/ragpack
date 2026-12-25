@@ -201,7 +201,7 @@ def test_scan_writes_docs_with_configured_model(sample_repo, monkeypatch, capsys
     calls = _own_model(monkeypatch)
     assert cli.main(["scan", str(sample_repo), "--profile", "quick", "--json", "--progress"]) == 0
     lines = [json.loads(line) for line in capsys.readouterr().out.strip().splitlines()]
-    assert [x["stage"] for x in lines[:-1]][-2:] == ["done", "write docs"]
+    assert [x["stage"] for x in lines[:-1] if "stage" in x][-2:] == ["done", "write docs"]
     summary = lines[-1]
     assert summary["documents"] and all(r["ok"] for r in summary["documents"])
     assert summary["pending"] == []

@@ -12,7 +12,7 @@ from ragpack import __version__, codemap, ingest, jsonio, profiles, security
 from ragpack.paths import pack_dir_for, path_hash
 from ragpack.redact import lines_of, redact_text, scrub_paths
 
-PACK_FORMAT_VERSION = "1.3"
+PACK_FORMAT_VERSION = "1.4"
 MODEL_DOCS = ["overview", "architecture", "usage", "ops"]
 BRIEFS = {
     "overview": "What the repository does, who it is for, its main features and tech stack. "
@@ -27,6 +27,7 @@ BRIEFS = {
 }
 CITATION = re.compile(r"\[([^\[\]\s:]+)(?::(\d+)(?:-(\d+))?)?\](?!\()")
 FILE_EXTENSION = re.compile(r"\.[A-Za-z][A-Za-z0-9]*$")
+MERMAID = re.compile(r"^[ \t]*```[ \t]*mermaid[ \t\r]*$.*?(?:^[ \t]*```|\Z)", re.I | re.M | re.S)
 INFERRED = "*(inferred)*"
 MAX_READ_LINES = 400
 
@@ -75,10 +76,15 @@ def module_doc_id(name: str) -> str:
 
 # ---------- citations ----------
 
+def without_diagrams(body: str) -> str:
+    """The body without its Mermaid blocks: a node label such as A["scripts/run.ps1"] is not a citation."""
+    return MERMAID.sub("", body)
+
+
 def check_citations(body: str, line_counts: dict[str, int]) -> tuple[str, list[str], list[str], int]:
     """Return (body with inferred labels, citations, errors, inferred item count)."""
     cites, errors = [], []
-    for m in CITATION.finditer(body):
+    for m in CITATION.finditer(without_diagrams(body)):
         path, start, end = m.group(1), m.group(2), m.group(3) or m.group(2)
         if path not in line_counts:
             if "/" in path or FILE_EXTENSION.search(path):  # skip version-like text such as [3.11]
@@ -174,7 +180,8 @@ def write_doc(pack: Path, doc_id: str, title: str, body: str, writer: dict | Non
                     "diagram_errors": diagram_errors}
         cited = freshness.cited_lines(pack, manifest, {freshness.parse(c)[0] for c in cites})
         meta = {"id": doc_id, "section": doc_id.split("/")[0], "title": title, "citations": cites,
-                "inferred": inferred > 0, "revision": manifest["revision"]["commit"], "status": "written"}
+                "inferred": inferred > 0, "revision": manifest["revision"]["commit"], "status": "written",
+                "writer": writer or {"kind": "agent"}}
         _store(pack, manifest, entry, meta, f"# {title}\n\n{labeled}",
                None if cited is None else freshness.anchors_for(cites, cited))
         manifest["writer"] = writer or manifest.get("writer") or {"kind": "agent"}
@@ -192,7 +199,8 @@ def _store(pack: Path, manifest: dict, entry: dict, meta: dict, body: str, ancho
     if anchors is not None:
         meta["anchors"] = entry["anchors"] = anchors
     write_document(pack, meta, body)
-    entry.update(status="written", citations=sorted({freshness.parse(c)[0] for c in meta["citations"]}))
+    entry.update(status="written", writer=meta["writer"],
+                 citations=sorted({freshness.parse(c)[0] for c in meta["citations"]}))
 
 
 # ---------- scan ----------
@@ -271,7 +279,7 @@ def _carry(prev: dict, changed: set[str], results: dict, module_hit: bool) -> di
     if prev["status"] == "stale":
         cites = sorted(set(prev.get("stale_citations", [])) | set(cites))
     stale = prev["status"] == "stale" or bool(cites) or module_hit
-    out = {"status": "stale" if stale else "written", **({"anchors": prev["anchors"]} if "anchors" in prev else {})}
+    out = {"status": "stale" if stale else "written", **{k: prev[k] for k in ("anchors", "writer") if k in prev}}
     return {**out, "stale_citations": cites} if stale and cites else out
 
 

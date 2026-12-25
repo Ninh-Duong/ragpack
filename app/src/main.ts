@@ -2,6 +2,7 @@
 import { getVersion } from "@tauri-apps/api/app";
 import { run } from "./sidecar";
 import { icon } from "./ui";
+import { openRun, title, watchRun } from "./writing";
 import { renderRepos } from "./screens/repos";
 import { renderScan } from "./screens/scan";
 import { renderPack } from "./screens/pack";
@@ -68,7 +69,24 @@ async function showVersion(): Promise<void> {
   }
 }
 
+/** The run goes on when its screen is left, so every screen has a way back to it. */
+function showRun(): void {
+  const link = document.createElement("button");
+  link.className = "run-link";
+  document.querySelector(".sidebar-foot")!.before(link);
+  link.addEventListener("click", () => {
+    const r = openRun();
+    if (r) navigate(r.kind === "write" ? "pack" : "scan", r.kind === "write" ? r.pack : undefined);
+  });
+  watchRun(link, () => {
+    const r = openRun();
+    link.hidden = !r;
+    if (r) link.innerHTML = `${icon("clock")}<span>${title(r)}</span>`;
+  });
+}
+
 buildNav();
+showRun();
 applyTheme();
 showVersion();
 navigate("repos");

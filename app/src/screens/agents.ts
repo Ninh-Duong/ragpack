@@ -20,7 +20,9 @@ function card(c: Client): string {
 export async function renderAgents(main: HTMLElement): Promise<void> {
   main.innerHTML = `<h1>Agents</h1>
     <p class="muted">Connect ragpack's MCP server to an AI client. Only the ragpack entry in its configuration is changed,
-      and a backup is kept. Restart the client afterwards.</p><div id="msg"></div><div class="cards" id="cards"></div>`;
+      and a backup is kept. Restart the client afterwards.</p>
+    <p class="muted">Connect a client to let it search your packs from its own chat. ragpack does not need this to write documents:
+      choose the writer on New scan, or use Write documents on a pack.</p><div id="msg"></div><div class="cards" id="cards"></div>`;
   const cards = main.querySelector<HTMLElement>("#cards")!;
   const refresh = async () => {
     try {

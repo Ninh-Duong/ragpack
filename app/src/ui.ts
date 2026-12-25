@@ -44,6 +44,8 @@ const STATUS: Record<string, [string, string, string]> = {
   "up-to-date": ["ok", "check", "Up to date"], changed: ["warn", "clock", "Changed"], missing: ["bad", "x", "Missing"],
   connected: ["ok", "check", "Connected"], "not-connected": ["info", "x", "Not connected"], "not-found": ["info", "x", "Not found"],
   written: ["ok", "check", "Written"], pending: ["warn", "clock", "Pending"], stale: ["warn", "clock", "Stale"],
+  "not-written": ["info", "x", "Not written"], writing: ["info", "clock", "Writing"], failed: ["warn", "alert", "Failed"], skipped: ["info", "x", "Skipped"],
+  ready: ["ok", "check", "Ready"], "not-configured": ["warn", "alert", "Not configured"],
 };
 
 export function statusBadge(status: string): string {
