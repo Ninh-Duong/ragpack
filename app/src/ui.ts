@@ -48,9 +48,10 @@ const STATUS: Record<string, [string, string, string]> = {
   ready: ["ok", "check", "Ready"], "not-configured": ["warn", "alert", "Not configured"],
 };
 
-export function statusBadge(status: string): string {
+/** `quiet` drops the pill edge and the color, for a state that needs no attention. */
+export function statusBadge(status: string, quiet = false): string {
   const [cls, ic, label] = STATUS[status] ?? ["info", "check", status];
-  return `<span class="badge ${cls}">${icon(ic)}${esc(label)}</span>`;
+  return `<span class="badge ${cls}${quiet ? " quiet" : ""}">${icon(ic)}${esc(label)}</span>`;
 }
 
 /** Confirmation dialog; resolves true on confirm. Escape and Cancel resolve false. */

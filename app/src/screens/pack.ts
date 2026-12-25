@@ -1,9 +1,11 @@
 import { marked } from "marked";
+import { Finding, mountFindings } from "../findings";
 import { run } from "../sidecar";
-import { errorBox, esc, severityBadge, statusBadge } from "../ui";
+import { mountLocation } from "../storage";
+import { errorBox, esc, statusBadge } from "../ui";
 import { activeRun, mountRun, mountWrite, watchRun } from "../writing";
 
-interface Show { manifest: any; documents: Record<string, { status: string; meta?: any; body?: string }>; findings: any[]; eval: any }
+interface Show { manifest: any; documents: Record<string, { status: string; meta?: any; body?: string }>; findings: Finding[]; eval: any }
 /** What the screen shows; `data` is replaced while documents are being written. */
 interface View { pack: string; data: Show; doc?: string; show?: (id: string, quiet?: boolean) => Promise<void> }
 
@@ -48,34 +50,86 @@ function missingDoc(v: View, id: string): string {
     written: "This document was just written. Loading it..." }[docStatus(v, id)]
     ?? (activeRun(v.pack) ? "This document was not written in this run; the reason is shown above."
       : "Not written yet. Use Write documents above.");
-  return `<h2>${esc(id)}</h2><p>${text}</p>`;
+  return `<h2>${esc(docName(v.data, id))}</h2><p>${text}</p>`;
+}
+
+const docBadge = (status: string) => statusBadge(status, status === "written");
+
+const NAMES: Record<string, string> = { overview: "Overview", architecture: "Architecture", usage: "Usage", ops: "Operations",
+  security: "Security", tree: "Folder tree" };
+const ORDER = ["overview", "architecture", "usage", "ops", "", "security", "tree"];  // "" stands for extra pages
+const isModule = (id: string) => id.startsWith("modules/");
+
+function docTitle(data: Show, id: string): string {
+  const title = String(data.documents[id]?.meta?.title ?? "").trim();
+  return title.length > 60 || /[\n\r]|\[REDACTED/.test(title) ? "" : title;
+}
+
+/** The title in the document, unless it is missing, unusable or used twice; else a name from the ID. */
+function docName(data: Show, id: string): string {
+  const title = docTitle(data, id);
+  if (title && !Object.keys(data.documents).some((o) => o !== id && isModule(o) === isModule(id) && docTitle(data, o) === title)) return title;
+  if (NAMES[id]) return NAMES[id];
+  const name = id.slice(id.indexOf("/") + 1);
+  if (isModule(id)) return name;
+  const words = name.replace(/[-_]+/g, " ").trim() || id;
+  return words[0].toUpperCase() + words.slice(1);
+}
+
+/** Overview first, extra pages before security and the tree, then the modules by ID. */
+function docOrder(ids: string[]): string[] {
+  const place = (id: string) => isModule(id) ? ORDER.length : ORDER.includes(id) ? ORDER.indexOf(id) : ORDER.indexOf("");
+  return [...ids].sort((a, b) => place(a) - place(b) || a.localeCompare(b));
+}
+
+/** Citations open the file in the editor; the last error stays in one place above the text. */
+function openCitations(v: View, panel: HTMLElement): void {
+  panel.insertAdjacentHTML("afterbegin", `<div class="sticky-error" data-error></div>`);
+  const error = panel.querySelector<HTMLElement>("[data-error]")!;
+  let request = 0;
+  panel.addEventListener("click", async (e) => {
+    const cite = (e.target as HTMLElement).closest<HTMLAnchorElement>("a[data-cite]");
+    if (!cite) return;
+    e.preventDefault();
+    const mine = ++request;
+    error.innerHTML = "";
+    try {
+      await run(["open-citation", v.pack, cite.dataset.cite!]);
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err);
+      if (mine === request) error.innerHTML = errorBox(`Could not open ${cite.dataset.cite}: ${reason}`);
+    }
+  });
 }
 
 function documentsTab(v: View, panel: HTMLElement): void {
-  const ids = Object.keys(v.data.documents);
-  panel.innerHTML = `<div class="split"><ul class="doclist">${ids.map((id) => `<li><button data-doc="${esc(id)}">
-    <span>${esc(id)}</span><span data-badge>${statusBadge(docStatus(v, id))}</span></button></li>`).join("")}</ul>
+  const ids = docOrder(Object.keys(v.data.documents));
+  const items = (some: string[]) => some.map((id) => `<li><button data-doc="${esc(id)}">
+    <span data-name>${esc(docName(v.data, id))}</span><span data-badge>${docBadge(docStatus(v, id))}</span></button></li>`).join("");
+  const modules = ids.filter(isModule);
+  panel.innerHTML = `<div class="split"><nav aria-label="Documents"><ul class="doclist">${items(ids.filter((id) => !isModule(id)))}</ul>
+    ${modules.length ? `<h2 class="list-title" id="modules-title">Modules</h2><ul class="doclist" aria-labelledby="modules-title">${items(modules)}</ul>` : ""}</nav>
     <article class="doc" id="doc" aria-live="polite"></article></div>`;
+  openCitations(v, panel);
   const show = v.show = async (id: string, quiet = false) => {
     v.doc = id;
     const d = v.data.documents[id];
+    panel.querySelectorAll<HTMLElement>("button[data-doc]").forEach((b) => {
+      if (b.dataset.doc === id) b.setAttribute("aria-current", "true");
+      else b.removeAttribute("aria-current");
+    });
+    if (!quiet) panel.querySelector("[data-error]")!.innerHTML = "";
     const doc = panel.querySelector<HTMLElement>("#doc")!;
     doc.setAttribute("aria-live", quiet ? "off" : "polite");  // a document loaded by the run is not read out
     doc.innerHTML = d.body ? renderMarkdown(d.body, v.data.manifest.files) : missingDoc(v, id);
     doc.dataset.text = d.body ? "" : missingDoc(v, id);
     await renderMermaid(doc);
   };
-  panel.addEventListener("click", async (e) => {
-    const t = e.target as HTMLElement;
-    const docBtn = t.closest<HTMLButtonElement>("button[data-doc]");
-    if (docBtn) return show(docBtn.dataset.doc!);
-    const cite = t.closest<HTMLAnchorElement>("a[data-cite]");
-    if (cite) {
-      e.preventDefault();
-      await run(["open-citation", v.pack, cite.dataset.cite!]).catch((err) => panel.insertAdjacentHTML("afterbegin", errorBox(err.message)));
-    }
+  panel.addEventListener("click", (e) => {
+    const docBtn = (e.target as HTMLElement).closest<HTMLButtonElement>("button[data-doc]");
+    if (docBtn) show(docBtn.dataset.doc!);
   });
-  show(v.doc && v.data.documents[v.doc] ? v.doc : ids.find((id) => v.data.documents[id].body && id === "overview") ?? ids[0]);
+  show(v.doc && v.data.documents[v.doc] ? v.doc : ids[0]);
 }
 
 const unwritten = (data: Show) => Object.values(data.documents).filter((d) => d.status === "pending" || d.status === "stale").length;
@@ -88,7 +142,10 @@ function followRun(v: View, main: HTMLElement, select: () => void): void {
   let request = 0;
   const labels = () => {
     main.querySelectorAll<HTMLElement>("button[data-doc]").forEach((b) => {
-      const html = statusBadge(docStatus(v, b.dataset.doc!));
+      const html = docBadge(docStatus(v, b.dataset.doc!));
+      const name = docName(v.data, b.dataset.doc!);  // the title arrives with the document
+      const label = b.querySelector<HTMLElement>("[data-name]")!;
+      if (label.textContent !== name) label.textContent = name;
       const badge = b.querySelector<HTMLElement>("[data-badge]")!;
       if (badge.innerHTML !== html) badge.innerHTML = html;
     });
@@ -123,16 +180,6 @@ function followRun(v: View, main: HTMLElement, select: () => void): void {
   });
 }
 
-function findingsTab(data: Show, panel: HTMLElement): void {
-  const f = data.findings;
-  const skipped = data.manifest.skipped_checks as { check: string; reason: string }[];
-  panel.innerHTML = `${skipped.length ? `<p class="muted">Skipped checks: ${esc(skipped.map((s) => `${s.check} (${s.reason})`).join(", "))}</p>` : ""}
-    ${f.length ? `<table><thead><tr><th scope="col">Severity</th><th scope="col">Type</th><th scope="col">Location</th><th scope="col">Rule</th><th scope="col">Message</th></tr></thead>
-    <tbody>${f.map((x) => `<tr><td>${severityBadge(x.severity)}</td><td>${esc(x.type)}</td>
-      <td class="mono">${esc(x.path)}${x.line ? `:${x.line}` : ""}</td><td>${esc(x.rule)}${x.package ? ` ${esc(x.package)} ${esc(x.version)}` : ""}</td>
-      <td>${esc(x.message)}</td></tr>`).join("")}</tbody></table>` : "<p>No findings from the checks that ran.</p>"}`;
-}
-
 function evalTab(data: Show, panel: HTMLElement): void {
   const r = data.eval;
   panel.innerHTML = r ? `<p><strong>Score ${Math.round(r.score * 100)}%</strong>: ${r.supported} of ${r.total} questions supported.</p>
@@ -142,17 +189,18 @@ function evalTab(data: Show, panel: HTMLElement): void {
 }
 
 export async function renderPack(main: HTMLElement, pack?: string): Promise<void> {
-  main.innerHTML = `<h1>Pack</h1><div class="skeleton"></div>`;
+  main.innerHTML = `<div class="page-head"><h1>Pack</h1></div><div class="skeleton"></div>`;
   let data: Show;
   try {
     data = await run<Show>(["show", pack ?? ""]);
   } catch (e) {
-    main.innerHTML = `<h1>Pack</h1>${errorBox((e as Error).message)}`;
+    main.innerHTML = `<div class="page-head"><h1>Pack</h1></div>${errorBox((e as Error).message)}`;
     return;
   }
   const tabs = { docs: "Documents", tree: "Folder tree", findings: "Findings", eval: "Evaluation" };
-  main.innerHTML = `<h1>${esc(data.manifest.repo.name)}</h1>
+  main.innerHTML = `<div class="page-head"><div><h1>${esc(data.manifest.repo.name)}</h1>
     <p class="muted">Revision ${esc(String(data.manifest.revision.commit ?? "none").slice(0, 10))} · profile ${esc(data.manifest.profile)}</p>
+    <div id="location"></div></div></div>
     <div id="write"></div><div id="run"></div>
     <div class="tabs" role="tablist">${Object.entries(tabs).map(([k, v], i) =>
       `<button role="tab" id="tab-${k}" aria-controls="panel" aria-selected="${i === 0}" data-tab="${k}">${v}</button>`).join("")}</div>
@@ -170,8 +218,8 @@ export async function renderPack(main: HTMLElement, pack?: string): Promise<void
     fresh.setAttribute("aria-labelledby", `tab-${k}`);
     panel.replaceWith(fresh);
     if (k === "docs") documentsTab(v, fresh);
-    else if (k === "tree") { fresh.innerHTML = `<article class="doc">${renderMarkdown(v.data.documents.tree?.body ?? "", v.data.manifest.files)}</article>`; renderMermaid(fresh); }
-    else if (k === "findings") findingsTab(v.data, fresh);
+    else if (k === "tree") { fresh.innerHTML = `<article class="doc">${renderMarkdown(v.data.documents.tree?.body ?? "", v.data.manifest.files)}</article>`; openCitations(v, fresh); renderMermaid(fresh); }
+    else if (k === "findings") mountFindings(fresh, v.pack, v.data.findings, v.data.manifest.skipped_checks ?? []);
     else evalTab(v.data, fresh);
   };
   const tablist = main.querySelector<HTMLElement>(".tabs")!;
@@ -186,6 +234,7 @@ export async function renderPack(main: HTMLElement, pack?: string): Promise<void
     next.focus();
     select(next.dataset.tab!);
   });
+  mountLocation(main.querySelector<HTMLElement>("#location")!, v.pack, { copy: true });
   select("docs");
   mountWrite(main.querySelector<HTMLElement>("#write")!, v.pack, data.manifest.repo.name, unwritten(data), true);
   mountRun(main.querySelector<HTMLElement>("#run")!, "pack", v.pack);

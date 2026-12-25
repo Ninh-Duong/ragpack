@@ -13,16 +13,15 @@ function card(c: Client): string {
     <p class="muted mono">${esc(c.config_path)}</p>
     ${c.error ? errorBox(c.error) : ""}
     <button data-client="${esc(c.client)}" data-action="${connected ? "disconnect" : "connect"}" ${notFound ? "disabled aria-describedby=\"nf-" + esc(c.client) + "\"" : ""}
-      class="${connected ? "" : "primary"}">${connected ? "Disconnect" : "Connect"}</button>
+      aria-label="${connected ? "Disconnect" : "Connect"} ${esc(NAMES[c.client] ?? c.client)}">${connected ? "Disconnect" : "Connect"}</button>
     ${notFound ? `<p class="muted" id="nf-${esc(c.client)}">Not installed on this computer.</p>` : ""}</div>`;
 }
 
 export async function renderAgents(main: HTMLElement): Promise<void> {
-  main.innerHTML = `<h1>Agents</h1>
-    <p class="muted">Connect ragpack's MCP server to an AI client. Only the ragpack entry in its configuration is changed,
-      and a backup is kept. Restart the client afterwards.</p>
-    <p class="muted">Connect a client to let it search your packs from its own chat. ragpack does not need this to write documents:
-      choose the writer on New scan, or use Write documents on a pack.</p><div id="msg"></div><div class="cards" id="cards"></div>`;
+  main.innerHTML = `<div class="page-head"><div><div class="row"><h1>Agents</h1><span class="tag plain">Optional</span></div>
+    <p class="muted">Connect an AI client to let it search your packs from its own chat. You do not need this to scan or to write documents.
+      Only the ragpack entry in the client's configuration changes, and a backup is kept. Restart the client afterwards.</p></div></div>
+    <div id="msg"></div><div class="cards" id="cards"><div class="skeleton"></div><div class="skeleton"></div></div>`;
   const cards = main.querySelector<HTMLElement>("#cards")!;
   const refresh = async () => {
     try {
@@ -38,12 +37,15 @@ export async function renderAgents(main: HTMLElement): Promise<void> {
     const msg = main.querySelector<HTMLElement>("#msg")!;
     try {
       const r = await run<{ client: string; status: string }>([btn.dataset.action!, btn.dataset.client!]);
-      msg.innerHTML = `<div class="card" role="status">${esc(NAMES[r.client])}: ${r.status === "connected" ? "connected" : "disconnected"}. Restart the client to apply.</div>`;
-      announce(`${NAMES[r.client]} ${r.status}`);
+      const text = `${NAMES[r.client] ?? r.client} ${r.status === "connected" ? "connected" : "disconnected"}. Restart the client to apply.`;
+      msg.innerHTML = `<div class="alert info">${esc(text)}</div>`;
+      announce(text);
     } catch (err) {
       msg.innerHTML = errorBox((err as Error).message);
     }
     await refresh();
+    // The cards are new, so the focus goes back to the button of the same client.
+    if (document.activeElement === document.body) cards.querySelector<HTMLElement>(`[data-client="${btn.dataset.client}"]`)?.focus();
   });
   await refresh();
 }

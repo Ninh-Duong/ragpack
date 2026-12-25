@@ -1,6 +1,6 @@
 import { open } from "@tauri-apps/plugin-dialog";
 import { run } from "../sidecar";
-import { errorBox, esc, icon } from "../ui";
+import { announce, errorBox, esc, icon } from "../ui";
 import { activeRun, folderError, loadChoice, markSeen, mountPicker, mountRun, openRun, startScan, watchRun } from "../writing";
 
 interface Profile { max_files: number; max_bytes: number; checks: string[]; budget_seconds: number }
@@ -16,12 +16,35 @@ function profileCards(profiles: Record<string, Profile>): string {
 }
 
 export async function renderScan(main: HTMLElement, preset?: string): Promise<void> {
+  const preselected = preset ?? openRun()?.folder ?? "";  // read before mountRun marks an ended run as seen
+  main.innerHTML = `<div class="page-head"><h1>New scan</h1></div><div id="body"></div><div id="progress"></div>`;
+  const body = main.querySelector<HTMLElement>("#body")!;
+  mountRun(main.querySelector<HTMLElement>("#progress")!, "scan");
+  const load = async (): Promise<boolean> => {
+    body.innerHTML = `<div class="skeleton"></div><div class="skeleton"></div>`;
+    try {
+      const profiles = await run<Record<string, Profile>>(["profiles"]);
+      mountForm(body, profiles, preselected);
+      return true;
+    } catch (e) {
+      const reason = e instanceof Error ? e.message : String(e);
+      body.innerHTML = `${errorBox(`Could not load the scan profiles: ${reason}`)}<button type="button" data-retry>Try again</button>`;
+      body.querySelector("[data-retry]")!.addEventListener("click", async () => {
+        announce("Loading the scan profiles");
+        const ok = await load();
+        if (document.activeElement === document.body) body.querySelector<HTMLElement>(ok ? "#folder" : "[data-retry]")?.focus();
+      });
+      return false;
+    }
+  };
+  await load();
+}
+
+function mountForm(main: HTMLElement, profiles: Record<string, Profile>, preselected: string): void {
   const choice = loadChoice();
-  const profiles = await run<Record<string, Profile>>(["profiles"]);
-  main.innerHTML = `<h1>New scan</h1>
-    <form id="form" class="card">
+  main.innerHTML = `<form id="form" class="card">
       <div class="field"><label for="folder">Repository folder</label>
-        <div class="row"><input type="text" id="folder" class="mono" style="flex:1" value="${esc(preset ?? openRun()?.folder ?? "")}" aria-describedby="folder-help folder-err" required>
+        <div class="row"><input type="text" id="folder" class="mono" style="flex:1" value="${esc(preselected)}" aria-describedby="folder-help folder-err" required>
         <button type="button" id="browse">${icon("folder")}Browse</button></div>
         <span class="help" id="folder-help">A local git repository. Nothing in it is changed.</span>
         <div id="folder-err"></div></div>
@@ -29,8 +52,7 @@ export async function renderScan(main: HTMLElement, preset?: string): Promise<vo
       <div id="writer"></div>
       <div class="row"><button class="primary" id="start" type="submit" aria-describedby="start-note" disabled>${icon("scan")}Start scan</button>
         <span class="muted" id="start-note"></span></div>
-    </form>
-    <div id="progress"></div>`;
+    </form>`;
   const $ = <T extends HTMLElement>(sel: string) => main.querySelector<T>(sel)!;
   const form = $("#form");
   const folder = $<HTMLInputElement>("#folder");
@@ -54,7 +76,6 @@ export async function renderScan(main: HTMLElement, preset?: string): Promise<vo
     error.innerHTML = "";
     startScan(folder.value.trim(), main.querySelector<HTMLInputElement>("input[name=profile]:checked")!.value, writer);
   });
-  mountRun($("#progress"), "scan");
   watchRun(form, () => {
     ready();
     const r = openRun();
