@@ -28,8 +28,9 @@ export async function renderSettings(main: HTMLElement): Promise<void> {
   const radio = (v: string, label: string) => `<label class="row"><input type="radio" name="provider" value="${v}" ${s.provider === v ? "checked" : ""}> ${label}</label>`;
   main.innerHTML = `<h1>Settings</h1>
     <form class="card" id="model-form"><h2>Own model</h2>
-      <p class="muted">Optional. By default the agent you connect writes the documents. Set a model here to write them without an agent.</p>
-      <fieldset><legend>Provider</legend>${radio("none", "None (use a connected agent)")}${radio("claude", "Claude API")}${radio("ollama", "Ollama (local)")}</fieldset>
+      <p class="muted">Optional. A model set here can write the documents: choose "Own model" on New scan or on a pack.
+        Claude Code needs no setting here.</p>
+      <fieldset><legend>Provider</legend>${radio("none", "None")}${radio("claude", "Claude API")}${radio("ollama", "Ollama (local)")}</fieldset>
       <div class="field"><label for="model">Model</label><input type="text" id="model" value="${esc(s.model)}" placeholder="claude-opus-5-5 or llama3.1">
         <span class="help">Leave empty for the default model of the provider.</span></div>
       <div class="field"><label for="key">Claude API key</label><input type="password" id="key" autocomplete="off"
