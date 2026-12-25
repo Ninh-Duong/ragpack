@@ -2,6 +2,7 @@
 
 import fnmatch
 import hashlib
+import os
 import subprocess
 from pathlib import Path
 
@@ -34,14 +35,31 @@ def is_secret_file(path: str) -> bool:
     return any(fnmatch.fnmatch(name, pat) for pat in SECRET_FILES)
 
 
-def list_files(repo: Path, profile: dict, on_read=None) -> tuple[list[str], list[dict]]:
+def _outside(names: list[str], repo: Path, pack: Path | None) -> tuple[list[str], list[dict]]:
+    """Leave out the pack when it lies in the repository: it is output, and its lock file cannot be read now."""
+    try:
+        inside = pack.resolve().relative_to(repo.resolve()).as_posix() if pack else None
+    except ValueError:
+        inside = None
+    if inside is None:
+        return names, []
+    if inside == ".":  # the repository root is the pack: only the lock file is known to be ours
+        return [n for n in names if n != "write-run.lock"], []
+    prefix = os.path.normcase(inside + "/")
+    kept = [n for n in names if not os.path.normcase(n).startswith(prefix)]
+    return kept, [{"path": inside, "reason": "pack folder"}] if len(kept) < len(names) else []
+
+
+def list_files(repo: Path, profile: dict, on_read=None, pack: Path | None = None) -> tuple[list[str], list[dict]]:
     """Return (files, skipped) with repository-relative forward-slash paths.
 
     Each kept file is read once; `on_read(path, data)` receives its bytes so callers need no second read.
     Name, size and profile limits are checked before the read, so files past a limit are never opened.
+    `pack` is where this scan writes; nothing below it is read.
     """
     names = [n for n in git(repo, "ls-files", "-co", "--exclude-standard", "-z").split("\0") if n]
-    files, skipped, total = [], [], 0
+    names, skipped = _outside(names, repo, pack)
+    files, total = [], 0
     for name in sorted(names):
         full = repo / name
         if not full.is_file():

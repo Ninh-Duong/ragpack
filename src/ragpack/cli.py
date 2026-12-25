@@ -99,16 +99,13 @@ def _doc_line(r: dict) -> str:
 def cmd_scan(args):
     import time
 
-    from ragpack import llm
     from ragpack.pack import scan
-    from ragpack.paths import pack_dir_for
 
     def progress(stage, status, elapsed, **extra):
         if args.progress:
             _emit({"stage": stage, "status": status, "elapsed": elapsed, **extra})
 
     start = time.monotonic()
-    llm.refuse_while_writing(args.out or pack_dir_for(Path(args.repo)))
     s = scan(Path(args.repo), args.profile, args.out, progress)
     _write_docs(args, s, progress, start)
     if args.progress:  # one JSON object per line, so the app can stream it
@@ -211,10 +208,31 @@ def cmd_mcp(args):
     main()
 
 
+ENTRY_KEPT = "The repository list could not be changed, so the entry is still there. Remove it later: ragpack repos --remove"
+
+
+def _removed_text(repo: str, pack: str, r: dict) -> str:
+    from ragpack import storage
+    if r.get("entry_kept"):
+        return f"The data of {repo} is deleted: {pack}\n{ENTRY_KEPT} {repo}"
+    if r["pack_deleted"]:
+        data = f"Its data is deleted: {pack}"
+    elif not Path(pack).is_dir():
+        data = f"There was no data left: {pack}"
+    elif storage.is_outside(Path(pack)):
+        data = f"Its data stays in the folder {pack}, and ragpack no longer lists it."
+    else:
+        data = f"Its data is kept: {pack}"
+    return f"Removed {repo} from the list. {data}"
+
+
 def cmd_repos(args):
     from ragpack import registry
     if args.remove:
-        _print(args, registry.remove(args.remove, args.delete_pack), f"Removed {args.remove}")
+        target = str(Path(args.remove).resolve())
+        pack = next((e["pack"] for e in registry.load() if e["path"] == target), "")
+        r = registry.remove(args.remove, args.delete_pack)
+        _print(args, r, _removed_text(args.remove, pack, r))
         return
     repos = registry.list_repos()
     _print(args, repos, "\n".join(f"{r['status']:<10} {r['name']:<20} {r['profile']:<8} {r['last_scan']}  {r['path']}"
@@ -262,12 +280,12 @@ def cmd_show(args):
 
 
 def cmd_open_citation(args):
-    import os
     import shutil
     import subprocess
 
     from ragpack.pack import load_manifest, repo_root
     from ragpack.paths import resolve_pack
+    from ragpack.storage import open_path
     pack = resolve_pack(args.pack)
     path, _, lines = args.citation.partition(":")
     if path not in load_manifest(pack)["files"]:
@@ -276,11 +294,82 @@ def cmd_open_citation(args):
     line = lines.split("-")[0] or "1"
     if shutil.which("code"):
         subprocess.run([shutil.which("code"), "-g", f"{target}:{line}"], check=False)
-    elif hasattr(os, "startfile"):
-        os.startfile(target)  # noqa: S606 - opens a scanned file with its default app
     else:
-        subprocess.run(["xdg-open", str(target)], check=False)
+        open_path(target)
     _print(args, {"opened": str(target), "line": int(line)}, f"Opened {target}:{line}")
+
+
+def _bytes(n: float) -> str:
+    for unit in ("B", "KB", "MB"):
+        if n < 1024:
+            return f"{n:.0f} {unit}" if unit == "B" else f"{n:.1f} {unit}"
+        n /= 1024
+    return f"{n:.1f} GB"
+
+
+def _pack_line(p: dict) -> str:
+    documents = ", ".join(f"{n} {status}" for status, n in p["documents"].items()) or "no documents"
+    state = ("unfinished deletion" if p["unfinished"] else "damaged, or its first scan is running" if p["damaged"]
+             else documents) + ("" if p["listed"] or p["unfinished"] else ", not in the list")
+    return f"{_bytes(p['bytes']):>10}  {p['repo']}: {state}\n{'':>12}{p['pack']}"
+
+
+def cmd_storage(args):
+    from ragpack import storage
+    if args.pack:
+        p = storage.info(storage.locate(args.pack))
+        _print(args, p, _pack_line(p))
+        return
+    r = storage.overview()
+    lines = [f"Data folder: {r['data_dir']} ({_bytes(r['bytes'])})", *map(_pack_line, r["packs"])]
+    lines += [f"{'damaged' if m['exists'] else 'missing':>10}  {m['name']}: {m['path']}\n{'':>12}{m['pack']}"
+              for m in r["missing"]]
+    _print(args, r, "\n".join(lines))
+
+
+def cmd_open_folder(args):
+    from ragpack import storage
+    path = str(storage.open_folder(args.pack))
+    _print(args, {"opened": path}, f"Opened {path}")
+
+
+def cmd_copy(args):
+    from ragpack import storage
+    r = storage.copy(args.pack, args.folder, args.docs_only)
+    if args.open:
+        try:
+            storage.open_path(Path(r["path"]))
+        except OSError:  # the copy is saved all the same
+            r["opened"] = False
+    closed = "\nThe folder could not be opened." if r.get("opened") is False else ""
+    _print(args, r, f"Saved {r['files']} files ({_bytes(r['bytes'])}) to {r['path']}\n"
+                    f"Documents not written: {r['not_written']}, out of date: {r['stale']}{closed}")
+
+
+def _confirmed(args, pack: Path) -> bool:
+    if args.yes:
+        return True
+    needs_yes = f"nothing was deleted; add --yes to confirm that {pack} is deleted"
+    if args.json or not (sys.stdin and sys.stdin.isatty()):
+        raise ValueError(needs_yes)
+    from ragpack import storage
+    print(f"This deletes the data of {_pack_line(storage.info(pack)).strip()}\nThe repository itself is not changed.")
+    try:
+        return input("Delete it? [y/N] ").strip().lower() in ("y", "yes")
+    except EOFError:  # Windows calls the null device a terminal
+        raise ValueError(needs_yes)
+
+
+def cmd_delete(args):
+    from ragpack import storage
+    pack = storage.locate(args.pack)
+    if not _confirmed(args, pack):
+        print("Nothing was deleted.")
+        return 1
+    r = storage.delete(pack)
+    kept = f"\nThe folder stays, because it holds other files: {', '.join(r['kept'][:5])}" if r.get("kept") else ""
+    entry = f"\n{ENTRY_KEPT} <repository>" if r.get("entry_kept") else ""
+    _print(args, r, f"Deleted {pack} ({_bytes(r['bytes'])} freed).{kept}{entry}")
 
 
 def _check_text(r: dict) -> str:
@@ -322,6 +411,26 @@ def _desktop_commands(add) -> None:
     oc.add_argument("pack")
     oc.add_argument("citation")
     oc.set_defaults(func=cmd_open_citation)
+
+
+def _storage_commands(add) -> None:
+    """Where the data is, a copy to study, and deletion. Not offered to agents through MCP."""
+    st = add("storage", help="where packs are stored, their size, and packs that are not in the list")
+    st.add_argument("pack", nargs="?")
+    st.set_defaults(func=cmd_storage)
+    o = add("open-folder", help="show the data folder or a pack in the file manager")
+    o.add_argument("pack", nargs="?")
+    o.set_defaults(func=cmd_open_folder)
+    c = add("copy", help="save a copy of a pack without local paths in a new folder")
+    c.add_argument("pack")
+    c.add_argument("folder", help="existing folder that gets the copy")
+    c.add_argument("--docs-only", action="store_true", help="only the Markdown documents and a start page")
+    c.add_argument("--open", action="store_true", help="show the copy in the file manager")
+    c.set_defaults(func=cmd_copy)
+    d = add("delete", help="delete the data of a pack; the repository is not changed")
+    d.add_argument("pack")
+    d.add_argument("--yes", action="store_true", help="do not ask; needed with --json or without a terminal")
+    d.set_defaults(func=cmd_delete)
 
 
 def _write_commands(add, sub) -> None:
@@ -383,6 +492,7 @@ def parser() -> argparse.ArgumentParser:
                        ("clients", cmd_clients), ("writers", cmd_writers), ("version", cmd_version)):
         add(name).set_defaults(func=func)
     _desktop_commands(add)
+    _storage_commands(add)
     return p
 
 
@@ -391,7 +501,9 @@ def main(argv: list[str] | None = None) -> int:
     try:
         return args.func(args) or 0  # a command may return its own exit code (check --exit-code)
     except (ValueError, FileNotFoundError) as e:
-        print(json.dumps({"error": str(e)}) if args.json else f"error: {e}", file=sys.stdout if args.json else sys.stderr)
+        left = {"left": e.left} if hasattr(e, "left") else {}  # a deletion that failed
+        print(json.dumps({"error": str(e), **left}) if args.json else f"error: {e}",
+              file=sys.stdout if args.json else sys.stderr)
         return 1
     except Exception as e:  # noqa: BLE001 - report, do not crash with a traceback
         print(json.dumps({"error": f"{type(e).__name__}: {e}"}) if args.json else f"internal error: {e}",

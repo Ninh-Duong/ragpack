@@ -25,11 +25,11 @@ Reviewed with `/ui-ux-pro-max` (design-system query: developer tool, desktop, co
 
 | Screen | Content | States |
 |---|---|---|
-| Repositories | table: name, status badge (Up to date / Changed / Missing, icon + text), last scan, profile, actions (Open, Rescan, Remove) | empty: "No repositories yet" + New scan button; loading: skeleton rows; missing: Locate / Remove |
+| Repositories | table: name, status badge (Up to date / Changed / Missing, icon + text), last scan, profile, actions (Open, Rescan; Remove quiet and set apart, with a dialog: keep or delete the data) | empty: "No repositories yet" + New scan button; loading: skeleton rows; missing: Locate / Remove |
 | New scan | step 1 folder picker (path shown in mono font); step 2 profile cards (radio group) with limits and budget; step 3 progress list by stage (list → redact → security → code map → index) with elapsed time; Cancel; summary card | error: not a git repository, explained under the folder field |
-| Pack viewer | tabs: Documents, Folder tree, Findings, Evaluation. Documents: left list, right rendered Markdown; `*(inferred)*` items shown with a dashed left border and "Inferred" label; citations are links that open the file in the default editor | Mermaid error: source text + error note; pending docs: "Waiting for a model or agent" with instructions |
-| Agents | one card per client: name, config path, status (Connected / Not connected / Not found), Connect or Disconnect button, "Restart the client to apply" note | not found: button disabled with reason; parse error: path + reason, nothing changed |
-| Settings | Own model: provider radio (None / Claude API / Ollama), model field, API key field (password type, shows last 4 chars when set, Remove key button), Ollama URL; theme: System / Light / Dark | Ollama not running: inline error with retry |
+| Pack viewer | tabs: Documents, Folder tree, Findings, Evaluation. Documents: left list, right rendered Markdown; `*(inferred)*` items shown with a dashed left border and "Inferred" label; citations are links that open the file in the default editor. Overview first, modules in their own group. Findings: one group per file with count and highest severity, filter by severity, option to hide test files. Header: folder, size, Copy path, Open folder, Save a copy | Mermaid error: source text + error note; pending docs: "Waiting for a model or agent" with instructions |
+| Agents | marked optional; one card per client: name, config path, status (Connected / Not connected / Not found), Connect or Disconnect button, "Restart the client to apply" note | not found: button disabled with reason; parse error: path + reason, nothing changed |
+| Settings | Own model: provider radio (None / Claude API / Ollama), model field, API key field (password type, shows last 4 chars when set, Remove key button), Ollama URL; only the fields of the chosen provider; Storage card; theme: System / Light / Dark | Ollama not running: inline error with retry |
 
 ## Tokens
 
@@ -40,10 +40,11 @@ Reviewed with `/ui-ux-pro-max` (design-system query: developer tool, desktop, co
 | `--muted` | `#272F42` | `#F1F5F9` |
 | `--text` | `#F8FAFC` | `#0F172A` |
 | `--text-muted` | `#94A3B8` | `#475569` |
-| `--border` | `#475569` | `#CBD5E1` |
+| `--border` (separators, cards) | `#475569` | `#CBD5E1` |
+| `--control` (edges of buttons and fields) | `#7C8AA0` | `#64748B` |
 | `--accent` | `#22C55E` | `#15803D` |
 | `--on-accent` | `#0F172A` | `#FFFFFF` |
-| `--danger` | `#EF4444` | `#B91C1C` |
+| `--danger` | `#F87171` | `#B91C1C` |
 | `--warning` | `#F59E0B` | `#B45309` |
 | `--focus` | `#FFFFFF` | `#0F172A` |
 
@@ -55,7 +56,7 @@ Type scale 12 / 14 / 16 / 20 / 24, body 14 px with line-height 1.5 (desktop dens
 
 - All controls reachable by Tab in visual order; Enter/Space activate; Escape cancels dialogs and a running scan prompt.
 - Focus ring 2 px `--focus` with 2 px offset; never removed.
-- Text contrast ≥ 4.5:1 in both themes (tokens above checked against `--bg` and `--surface`).
+- Text contrast ≥ 4.5:1 and control edges ≥ 3:1 in both themes (measured on every screen for feature 012).
 - Icon-only buttons have `aria-label`; decorative icons `aria-hidden="true"`.
 - Progress and results announced through one `aria-live="polite"` region; errors use `role="alert"` next to their field.
 - Confirmation dialog before removing a repository or deleting a pack; destructive buttons use `--danger` and are placed apart from primary actions.

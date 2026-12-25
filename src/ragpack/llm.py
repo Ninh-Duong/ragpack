@@ -12,8 +12,18 @@ from collections import deque
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from pathlib import Path
 
-from ragpack import evaluate, jsonio, writers
-from ragpack.pack import MAX_READ_LINES, line_counts, load_json, load_manifest, read_file, repo_root, steered_brief, write_doc
+from ragpack import evaluate, writers
+from ragpack.pack import (
+    MAX_READ_LINES,
+    line_counts,
+    load_json,
+    load_manifest,
+    read_file,
+    repo_root,
+    run_lock,
+    steered_brief,
+    write_doc,
+)
 
 DEFAULT_MODELS = {"claude": "claude-opus-5-5", "ollama": "llama3.1"}
 CONTEXT_CHARS = 60_000
@@ -238,34 +248,17 @@ def skip_all(doc_ids: list[str], why: str, on_event=None) -> list[dict]:
     return _Run(doc_ids, on_event).close(why)
 
 
-BUSY = "another run is already writing documents for this pack; wait for it or cancel it"
-
-
-def refuse_while_writing(pack: Path) -> None:
-    """Raise ValueError while a write run holds the pack: a rescan would change what it is documenting."""
-    if not pack.is_dir():
-        return
-    try:
-        with jsonio.locked(pack / "write-run", timeout=0):
-            pass
-    except jsonio.LockedError:
-        raise ValueError(BUSY)
-
-
 def generate(pack: Path, provider: str, model: str | None = None, on_event=None, **kw) -> list[dict]:
     """Write every pending or stale document with Claude Code ("claude-code") or an own model; one run per pack.
 
     on_event gets one dict per document change, always from the calling thread. Errors stay per document."""
     if provider != CLAUDE_CODE and provider not in DEFAULT_MODELS:
         raise ValueError(f"unknown provider {provider!r}")
-    try:
-        with jsonio.locked(pack / "write-run", timeout=0):
-            cmap = load_json(pack, "codemap.json")
-            todo = [d["id"] for d in load_manifest(pack)["documents"] if d["status"] in ("pending", "stale")]
-            return _Run(todo, on_event).write_all(lambda doc_id: _write_one(pack, cmap, doc_id, provider, model, kw),
-                                                  AGENT_WORKERS if provider == CLAUDE_CODE else 1)
-    except jsonio.LockedError:
-        raise ValueError(BUSY)
+    with run_lock(pack):
+        cmap = load_json(pack, "codemap.json")
+        todo = [d["id"] for d in load_manifest(pack)["documents"] if d["status"] in ("pending", "stale")]
+        return _Run(todo, on_event).write_all(lambda doc_id: _write_one(pack, cmap, doc_id, provider, model, kw),
+                                              AGENT_WORKERS if provider == CLAUDE_CODE else 1)
 
 
 QUESTION_PROMPT = """Write {n} questions a developer new to this repository would ask, each answerable

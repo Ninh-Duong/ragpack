@@ -22,6 +22,14 @@ On rescan:
 - Hashes come from redacted text, so a change inside a redacted secret line is not noticed, and no hash is derived from a secret value.
 - The rescan still reads each file once: the text of a changed file cited by an anchor is kept from that read until its anchors are checked.
 
+### Packs from an older format
+
+A new pack format can hide other lines than the old one, and anchors are hashes of redacted text. So that a document does not go stale only because of new rules:
+
+- For an unchanged file, ragpack also computes the hash as the old rules would have. When it matches the anchor, the cited lines are proven to be the same: `ragpack check` calls them fresh, and the next scan stores the new hash.
+- Any other anchor is compared as usual, and citations that are already stale keep their hash.
+- In a changed file, an anchor over lines the old pack had hidden is compared at its own lines only. It is never searched for elsewhere, because hidden lines look alike, so such a document can go stale when lines moved.
+
 ## `ragpack check`
 
 ```sh

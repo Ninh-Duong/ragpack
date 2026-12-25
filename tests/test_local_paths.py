@@ -20,6 +20,18 @@ def test_scrub_paths():
     assert scrub_paths(sep.join([str(repo), "src", "a.py"]) + " broke", repo) == "./src" + sep + "a.py broke"
 
 
+def test_scrub_user_names_with_spaces_and_unix_forms_of_windows_paths():
+    users, u = "Users", "/" + "Users"
+    for path in ("\\".join(["C:", users, "Jane Doe", "proj", "a.txt"]), "\\".join(["C:", users, "jane doe", "a.txt"]),
+                 "\\\\".join(["C:", users, "Jane Doe", "a.txt"]), "C:" + u + "/Jane Doe/a", u + "/Jane Doe/a.py",
+                 "/mnt" + "/c" + u + "/jane/x", "/c" + u + "/jane/z"):
+        assert scrub_paths(f"see {path} now") == "see <local-path> now"
+    for path, rest in (("\\".join(["C:", users, "jane"]), " and src\\app"), (u + "/jane", " or src/app"),
+                       (u + "/jane", " See docs/readme"), ("\\".join(["C:", users, "jane", "a"]), " Then src\\x")):
+        assert scrub_paths(path + rest) == "<local-path>" + rest
+    assert scrub_paths("a/c" + u + "/x and https://example.com/c" + u) == "a/c" + u + "/x and https://example.com/c" + u
+
+
 def test_pack_and_patch_have_no_local_paths(sample_repo, monkeypatch):
     def fake_scan(repo, checks, timeout, ignored=()):
         finding = {"tool": "semgrep", "type": "code", "severity": "low", "path": "src/app/util.py", "line": 1,

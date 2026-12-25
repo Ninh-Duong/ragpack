@@ -92,7 +92,8 @@ def sbom(repo: Path, checks: list[str], timeout: float) -> tuple[dict | None, st
     if timeout <= 0:
         return None, "profile time budget exceeded"
     env = {"OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY": str(assets_dir() / "osv-db")}
-    cmd = [exe, "scan", "source", "-r", str(repo), "--format", "cyclonedx-1-5", "--offline"]
+    cmd = [exe, "scan", "source", "-r", str(repo), "--format", "cyclonedx-1-5", "--offline",
+           "--all-packages"]  # without it only vulnerable packages are listed
     try:
         data = security._run(cmd, timeout, env, empty_exit=(128,))  # 128: no package sources
     except (RuntimeError, subprocess.TimeoutExpired, OSError) as e:

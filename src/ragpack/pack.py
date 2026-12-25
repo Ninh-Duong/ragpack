@@ -1,5 +1,6 @@
 """Pack format: manifest, documents with JSON frontmatter, citation checks, and the scan pipeline."""
 
+import contextlib
 import hashlib
 import json
 import re
@@ -12,7 +13,7 @@ from ragpack import __version__, codemap, ingest, jsonio, profiles, security
 from ragpack.paths import pack_dir_for, path_hash
 from ragpack.redact import lines_of, redact_text, scrub_paths
 
-PACK_FORMAT_VERSION = "1.4"
+PACK_FORMAT_VERSION = "1.5"  # raise it when the rules in redact.py change: a full scan applies them everywhere
 MODEL_DOCS = ["overview", "architecture", "usage", "ops"]
 BRIEFS = {
     "overview": "What the repository does, who it is for, its main features and tech stack. "
@@ -30,6 +31,7 @@ FILE_EXTENSION = re.compile(r"\.[A-Za-z][A-Za-z0-9]*$")
 MERMAID = re.compile(r"^[ \t]*```[ \t]*mermaid[ \t\r]*$.*?(?:^[ \t]*```|\Z)", re.I | re.M | re.S)
 INFERRED = "*(inferred)*"
 MAX_READ_LINES = 400
+BUSY = "another run is already working on this pack; wait for it or cancel it"
 
 
 def now() -> str:
@@ -46,6 +48,17 @@ def load_manifest(pack: Path) -> dict:
 def save_manifest(pack: Path, manifest: dict) -> None:
     """Atomic write; callers doing read-modify-write hold jsonio.locked(pack / "manifest.json")."""
     jsonio.write_json(pack / "manifest.json", manifest)
+
+
+@contextlib.contextmanager
+def run_lock(pack: Path):
+    """Hold the pack for one scan or write run; ValueError at once when another run has it. Not re-entrant."""
+    with contextlib.ExitStack() as held:
+        try:
+            held.enter_context(jsonio.locked(pack / "write-run", timeout=0))
+        except jsonio.LockedError:
+            raise ValueError(BUSY) from None
+        yield
 
 
 def load_json(pack: Path, name: str, default=None):
@@ -214,8 +227,8 @@ class _FilePass:
 
     An entry is reused from the previous scan when the file's sha256 is unchanged and the previous pack has
     the same format and ragpack version; once the deadline passes, symbols are no longer parsed (the entry
-    says `parsed: false` and the next scan parses it). Text is kept only for changed files in `watch` (files cited
-    by range anchors, feature 007), so memory stays flat.
+    says `parsed: false` and the next scan parses it). Text is kept only for files in `watch` (files cited by range
+    anchors, feature 007) that changed, or that hold hidden lines and come from another format, so memory stays flat.
     """
 
     def __init__(self, old: dict | None, old_cmap: dict, deadline: float, watch: set[str] = frozenset()):
@@ -224,7 +237,9 @@ class _FilePass:
         self.old_hashes = old["files"] if same else {}
         self.old_entries = {e["path"]: e for e in old_cmap["files"]} if same else {}
         self.deadline, self.watch, self.previous = deadline, watch, (old or {}).get("files", {})
-        self.hashes, self.hits, self.lines, self.entries, self.texts = {}, {}, {}, [], {}
+        self.other_format = bool(old) and old.get("pack_format_version") != PACK_FORMAT_VERSION
+        self.hidden = (old or {}).get("redactions", {})
+        self.hashes, self.hits, self.lines, self.entries, self.texts, self.same_texts = {}, {}, {}, [], {}, {}
         self.parsed = self.reused = self.unparsed = 0
 
     def __call__(self, path: str, data: bytes) -> None:
@@ -236,6 +251,8 @@ class _FilePass:
         hits = redact_text(text)[1]
         if hits:
             self.hits[path] = hits
+        if self.other_format and path in self.watch and path not in self.texts and (hits or path in self.hidden):
+            self.same_texts[path] = text
         entry = self.old_entries.get(path)
         if entry and self.old_hashes.get(path) == digest and entry.get("parsed", True):
             self.reused += 1
@@ -329,9 +346,10 @@ def _stage(on_stage, start: float, seconds: float, name: str, skipped: list[dict
 
 
 def _save_scan(pack: Path, manifest: dict, old: dict | None, cmap: dict, prof: dict, changed: set[str],
-               results: dict) -> None:
+               results: dict, renewals: dict) -> None:
     """Save under the lock; a document written while the scan ran is kept as written (from the new content).
-    Other documents get per-range staleness and their moved citations re-anchored (`results`, feature 007)."""
+    Other documents get per-range staleness and their moved citations re-anchored (`results`, feature 007), or
+    new hashes for the same lines when the redaction rules changed (`renewals`, feature 010)."""
     from ragpack import freshness, steering
     with jsonio.locked(pack / "manifest.json"):
         latest = load_json(pack, "manifest.json")
@@ -340,19 +358,29 @@ def _save_scan(pack: Path, manifest: dict, old: dict | None, cmap: dict, prof: d
         manifest["writer"] = (latest or {}).get("writer", {"kind": "none"})
         docs = _documents(cmap, prof, latest, changed, steering.page_ids(pack), results)
         for d in docs:
-            if d["id"] not in during and (moved := freshness.moves(d, results)):
+            if d["id"] in during:
+                continue
+            if moved := freshness.moves(d, results):
                 freshness.apply_moves(pack, d, moved)
+            if fresh := freshness.renewed(d, renewals):
+                freshness.apply_hashes(pack, d, fresh)
         manifest["documents"] = [during.get(d["id"], d) for d in docs]
         save_manifest(pack, manifest)
 
 
 def scan(repo: Path, profile: str = "standard", out: Path | None = None, on_stage=None) -> dict:
+    """Scan a repository into its pack; refused while another run works on the pack."""
     start = time.monotonic()  # the budget covers the whole call
     repo = Path(repo).resolve()
-    prof = profiles.get(profile)
-    rev = ingest.revision(repo)  # raises ValueError for a non-git folder
+    profiles.get(profile)
+    rev = ingest.revision(repo)  # raises ValueError for a non-git folder, before anything is created
     pack = Path(out) if out else pack_dir_for(repo)
-    pack.mkdir(parents=True, exist_ok=True)
+    with run_lock(pack):
+        return _scan(repo, pack, profile, rev, start, on_stage)
+
+
+def _scan(repo: Path, pack: Path, profile: str, rev: dict, start: float, on_stage) -> dict:
+    prof = profiles.get(profile)
     # Local only (never written back): lets read_file find the repository.
     jsonio.write_json(pack / "repo_path.json", {"path": str(repo)}, indent=None)
     from ragpack import exports, steering
@@ -368,9 +396,9 @@ def scan(repo: Path, profile: str = "standard", out: Path | None = None, on_stag
         on_stage("codemap", "running", _used(start))
     redactions, builtin = _merge_redactions(files_pass.hits, files_pass.lines,
                                             [f for f in findings if f["type"] == "secret"])
-    findings = security.number(findings + builtin)
-    from ragpack import freshness  # anchors in changed or removed files: same, moved or changed
-    results = freshness.check_anchors((old or {}).get("documents", []), files_pass.texts, redactions, set(hashes))
+    findings = security.number(security.mark_tests(findings + builtin))
+    from ragpack import freshness
+    results, renewals = freshness.compare(old, files_pass, redactions)
     cmap = codemap.assemble(files_pass.entries)
     for name, data in (("codemap.json", cmap), ("findings.json", findings)):
         jsonio.write_json(pack / name, data, indent=1)
@@ -387,7 +415,7 @@ def scan(repo: Path, profile: str = "standard", out: Path | None = None, on_stag
                         "chunks_embedded": 0, "chunks_reused": 0},
     }
     _write_fixed_docs(pack, manifest, cmap, findings, skipped)
-    _save_scan(pack, manifest, old, cmap, prof, changed, results)
+    _save_scan(pack, manifest, old, cmap, prof, changed, results, renewals)
     if _stage(on_stage, start, seconds, "index", skipped):
         from ragpack import index
         index.build(pack, deadline=start + seconds)
@@ -410,7 +438,7 @@ def _scan_files(repo: Path, pack: Path, prof: dict, old: dict | None, clock: tup
         from ragpack import freshness
         files_pass = _FilePass(old, load_json(pack, "codemap.json", {"modules": [], "files": []}), start + seconds,
                                freshness.watched(old))
-        files, skipped_paths = ingest.list_files(repo, prof, files_pass)
+        files, skipped_paths = ingest.list_files(repo, prof, files_pass, pack)
         findings, skipped_checks = sec.result() if sec else ([], [])
     # Scanners walk the folder; keep findings in files git lists (ignored files are noise).
     listed = set(files) | {s["path"] for s in skipped_paths}
