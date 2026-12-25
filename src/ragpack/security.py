@@ -14,6 +14,11 @@ from ragpack.paths import assets_dir
 SEVERITIES = ["critical", "high", "medium", "low", "info"]
 _SEMGREP = {"ERROR": "high", "WARNING": "medium", "INFO": "low"}
 # Semgrep rules that report hard-coded credentials; their lines are redacted like gitleaks findings.
+GENERAL_RULES = {"generic-secret", "secret-flag", "xml-secret", "url-credentials"}
+_TEST_PATH = re.compile(  # stricter than codemap.role: a settings file of a test environment is no test
+    r"(?i)(?:(?:^|.*/)(?:tests?|__tests__|testdata)/.*|(?:.*/)?(?:test_[^/]*|[^/]*(?:_test|\.test|\.spec)))"
+    r"\.(?:py|pyi|[cm]?[jt]sx?|vue|svelte|go|java|kts?|scala|groovy|rb|php|cs|fs|vb|rs|c|h|cc|cpp|cxx|hpp|mm?|swift|dart"
+    r"|lua|pl|exs?|erl|cljs?|hs|jl)")
 MAX_ALLOWLIST = 1000  # ignored folders passed to gitleaks
 _SECRET_RULE = re.compile(r"(?i)secrets?\.|hardcoded|hard-coded|-secret|-token|-password|api-key")
 
@@ -146,6 +151,17 @@ def scan(repo: Path, checks: list[str], timeout: float, ignored: list[str] = ())
     return findings, skipped
 
 
+def mark_tests(findings: list[dict]) -> list[dict]:
+    """Mark findings in test files. The general rules judge the name next to a value, and tests are full of made-up
+    values, so there their severity is low; the lines stay hidden and known key formats keep their severity."""
+    for f in findings:
+        if _TEST_PATH.fullmatch(f["path"]):
+            f["test_file"] = True
+            if f["tool"] == "builtin" and f["rule"] in GENERAL_RULES:
+                f["severity"] = "low"
+    return findings
+
+
 def number(findings: list[dict]) -> list[dict]:
     findings.sort(key=lambda f: (SEVERITIES.index(f["severity"]), f["path"], f.get("line") or 0))
     for i, f in enumerate(findings, 1):
@@ -171,7 +187,8 @@ def render_security(findings: list[dict], skipped: list[dict]) -> str:
             continue
         for f in rows:
             pkg = f" `{f['package']}` {f['version']} ({f['advisory']})" if f.get("package") else ""
-            lines.append(f"- **{f['severity']}** {f['rule']}{pkg}: {f['message']} Fix: {f['fix']} {_cite(f)}")
+            label = " (test file)" if f.get("test_file") else ""
+            lines.append(f"- **{f['severity']}** {f['rule']}{label}{pkg}: {f['message']} Fix: {f['fix']} {_cite(f)}")
         lines.append("")
     lines += ["## Skipped checks", ""]
     lines += [f"- {s['check']}: {s['reason']}" for s in skipped] or ["None."]

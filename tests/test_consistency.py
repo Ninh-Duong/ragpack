@@ -106,7 +106,7 @@ def test_parallel_write_doc_keeps_every_document(sample_repo):
         assert all(r["ok"] for r in results)
         status = {d["id"]: d["status"] for d in pk.load_manifest(pack)["documents"]}
         assert all(status[i] == "written" for i in ids), status
-    assert pk.load_manifest(pack)["pack_format_version"] == "1.4"
+    assert pk.load_manifest(pack)["pack_format_version"] == "1.5"
 
 
 def _module_doc_after(repo, change) -> str:
@@ -188,3 +188,24 @@ def test_query_reads_stale_status_from_manifest(sample_repo):
         pk.save_manifest(pack, man)
     hit = next(h for h in index.query(pack, "make run", 5) if h["chunk_id"].startswith("ops#"))
     assert hit["status"] == "stale"
+
+
+def test_scan_holds_the_pack_and_is_refused_while_another_run_has_it(sample_repo):
+    seen = []
+
+    def probe(stage, status, elapsed):
+        with pytest.raises(ValueError, match="another run"), pk.run_lock(pack_dir_for(sample_repo)):
+            pass
+        seen.append(stage)
+
+    pk.scan(sample_repo, "quick", on_stage=probe)
+    before = pk.load_manifest(pack_dir_for(sample_repo))
+    with pk.run_lock(pack_dir_for(sample_repo)), pytest.raises(ValueError, match="another run"):
+        pk.scan(sample_repo, "quick")
+    assert "list" in seen and pk.load_manifest(pack_dir_for(sample_repo)) == before
+
+
+def test_a_folder_that_is_no_repository_leaves_no_pack_folder(tmp_path):
+    with pytest.raises(ValueError):
+        pk.scan(tmp_path, "quick")
+    assert not pack_dir_for(tmp_path).exists()

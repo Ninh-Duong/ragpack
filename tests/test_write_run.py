@@ -1,4 +1,4 @@
-"""Feature 009: write runs with a chosen writer, events, stop rules, context, writer per document, format 1.4."""
+"""Feature 009: write runs with a chosen writer, events, stop rules, context, writer per document (format 1.4)."""
 
 import json
 import subprocess
@@ -369,7 +369,7 @@ def test_context_size_depends_on_the_writer(pack, agent, monkeypatch):
     assert set(sizes) == {(400_000, 40_000)}
 
 
-# ---------- writer per document, format 1.4 ----------
+# ---------- writer per document (format 1.4) ----------
 
 def _entry(pack, doc_id):
     return next(d for d in pk.load_manifest(pack)["documents"] if d["id"] == doc_id)
@@ -381,7 +381,7 @@ def test_writer_is_stored_and_kept_on_rescan(sample_repo, pack, agent):
     (sample_repo / "Makefile").write_text("changed:\n\techo\n", encoding="utf-8")
     pk.scan(sample_repo, "quick")
     manifest = pk.load_manifest(pack)
-    assert manifest["pack_format_version"] == "1.4" and manifest["writer"] == CLAUDE
+    assert manifest["pack_format_version"] == "1.5" and manifest["writer"] == CLAUDE
     assert _entry(pack, "overview")["status"] == "stale" and _entry(pack, "overview")["writer"] == CLAUDE
     assert pk.read_document(pk.doc_path(pack, "overview"))[0]["writer"] == CLAUDE
     assert _entry(pack, "usage")["writer"] == {"kind": "agent"}

@@ -10,7 +10,7 @@ from pathlib import Path
 
 from ragpack import codemap
 from ragpack import pack as pk
-from ragpack.redact import redact_text
+from ragpack.redact import former_kind, redact_text
 
 RANGE = re.compile(r"^(.+):(\d+)(?:-(\d+))?$")
 
@@ -76,11 +76,14 @@ def find_range(lines: list[str], size: int, digest: str, near: int) -> int | Non
     return min(hits, key=lambda s: (abs(s - near), s)) if hits else None
 
 
-def locate(lines: list[str], cite: str, digest: str) -> str:
-    """"same" when the content is still at its lines, the moved citation when found elsewhere, else "changed"."""
+def locate(lines: list[str], cite: str, digest: str, search: bool = True) -> str:
+    """"same" when the content is still at its lines, the moved citation when found elsewhere, else "changed".
+    Without `search` other lines are not looked at."""
     _, start, end = parse(cite)
     if end <= len(lines) and range_hash(lines[start - 1:end]) == digest:
         return "same"
+    if not search:
+        return "changed"
     new = find_range(lines, end - start + 1, digest, start)
     return "changed" if new is None else _moved(cite, new)
 
@@ -91,8 +94,80 @@ def watched(manifest: dict | None) -> set[str]:
             if h}
 
 
-def check_anchors(entries: list[dict], texts: dict[str, str], redactions: dict, present: set[str]) -> dict:
-    """{(citation, hash): "same" | "changed" | moved citation} for anchors in changed (`texts`) or removed files."""
+def other_format(manifest: dict) -> bool:
+    """The pack was scanned with other redaction rules, so its hashes can cover lines that are no longer hidden."""
+    return manifest.get("pack_format_version") != pk.PACK_FORMAT_VERSION
+
+
+def _covers(cite: str, lines: list[int] | None) -> bool:
+    _, start, end = parse(cite)
+    return start is not None and any(start <= n <= end for n in lines or ())
+
+
+def compare(old: dict | None, files_pass, redactions: dict) -> tuple[dict, dict]:
+    """Anchors of the previous pack against the new scan: (check_anchors for changed files, renew_hashes)."""
+    if not old:
+        return {}, {}
+    hidden = old.get("redactions", {}) if other_format(old) else {}
+    entries = old.get("documents", [])
+    return (check_anchors(entries, files_pass.texts, redactions, set(files_pass.hashes), hidden),
+            renew_hashes(entries, files_pass.same_texts, hidden, redactions))
+
+
+def former_lines(text: str, hidden: list[int]) -> list[list[str]]:
+    """The two forms a pack of an older format can have hashed: hidden by the rules of its scan, and by today's rules
+    for a document written into it later."""
+    kinds = {h["line"]: h["type"] for h in redact_text(text)[1] if h["type"] == "private-key"}
+    lines = redacted_lines(text, hidden)
+    for n, line in enumerate(text.split("\n")[:len(lines)], 1):
+        kinds.setdefault(n, (former_kind(line) or "scanner-flagged") if n in hidden else None)
+        lines[n - 1] = f"[REDACTED:{kinds[n]}]" if n in hidden else line
+    return [lines, redacted_lines(text, hidden)]
+
+
+def _same_content(cite: str, digest: str, forms: list[list[str]]) -> bool:
+    """The hash is the one of these lines before the rules changed, so the lines are proven to be the same."""
+    _, start, end = parse(cite)
+    return any(end <= len(lines) and range_hash(lines[start - 1:end]) == digest for lines in forms)
+
+
+def renew_hashes(entries: list[dict], texts: dict[str, str], before: dict, after: dict) -> dict:
+    """{(citation, hash): new hash} for anchors in unchanged files (`texts`) whose lines are the same and only what
+    is hidden differs. Nothing is searched; an anchor of other content keeps its hash."""
+    out, lines, forms = {}, {}, {}
+    for entry in entries:
+        for cite, digest in (entry.get("anchors") or {}).items():
+            path = parse(cite)[0]
+            if digest is None or path not in texts or cite in entry.get("stale_citations", ()):
+                continue
+            if path not in lines:
+                lines[path] = redacted_lines(texts[path], after.get(path))
+                forms[path] = former_lines(texts[path], before.get(path, []))
+            new = anchors_for([cite], lines)[cite]
+            if new and new != digest and _same_content(cite, digest, forms[path]):
+                out[(cite, digest)] = new
+    return out
+
+
+def renewed(entry: dict, renewals: dict) -> dict[str, str]:
+    kept = entry.get("stale_citations", ())
+    return {c: renewals[(c, h)] for c, h in (entry.get("anchors") or {}).items() if (c, h) in renewals and c not in kept}
+
+
+def apply_hashes(pack: Path, entry: dict, hashes: dict[str, str]) -> None:
+    """Store new hashes of the same citations in the document and its manifest entry."""
+    entry["anchors"] = {**entry["anchors"], **hashes}
+    p = pk.doc_path(pack, entry["id"])
+    if p.is_file():
+        meta, body = pk.read_document(p)
+        meta["anchors"] = {**(meta.get("anchors") or {}), **hashes}
+        pk.write_document(pack, meta, body)
+
+
+def check_anchors(entries: list[dict], texts: dict[str, str], redactions: dict, present: set[str],
+                  hidden: dict | None = None) -> dict:
+    """{(citation, hash): "same" | "changed" | moved citation} for anchors in changed (`texts`) or removed files.
+    `hidden`: lines hidden by other rules; an anchor over them is not searched, because hidden lines look alike."""
     results, lines = {}, {}
     for entry in entries:
         for cite, digest in (entry.get("anchors") or {}).items():
@@ -104,7 +179,8 @@ def check_anchors(entries: list[dict], texts: dict[str, str], redactions: dict, 
                 continue
             if path not in lines:
                 lines[path] = redacted_lines(texts[path], redactions.get(path))
-            results[(cite, digest)] = locate(lines[path], cite, digest)
+            search = not _covers(cite, (hidden or {}).get(path))
+            results[(cite, digest)] = locate(lines[path], cite, digest, search)
     return results
 
 
@@ -138,10 +214,18 @@ def apply_moves(pack: Path, entry: dict, moved: dict[str, str]) -> None:
 # ---------- ragpack check ----------
 
 class _Repo:
-    """Reads each scanned file of the repository at most once: (sha256 of the bytes, redacted lines) or None."""
+    """Reads each scanned file of the repository once: (sha256 of the bytes, redacted lines) or None. For a pack of an
+    older format a cited file is read a second time."""
 
     def __init__(self, pack: Path, manifest: dict):
         self.root, self.manifest, self.cache = pk.repo_root(pack), manifest, {}
+        self.other_format, self.forms = other_format(manifest), {}
+
+    def former(self, path: str) -> list[list[str]]:
+        if path not in self.forms:
+            text = decode((self.root / path).read_bytes())
+            self.forms[path] = former_lines(text, self.manifest["redactions"].get(path, []))
+        return self.forms[path]
 
     def get(self, path: str):
         if path not in self.cache:
@@ -171,7 +255,11 @@ def _check_cite(cite: str, digest: str | None, repo: _Repo) -> tuple[str, str]:
     sha, lines = got
     outside = start is not None and not 1 <= start <= end <= len(lines)
     if digest and start is not None:
-        state = locate(lines, cite, digest)
+        if (repo.other_format and sha == repo.manifest["files"][path]
+                and _same_content(cite, digest, repo.former(path))):
+            return "fresh", ""  # only the redaction rules changed; the next scan renews the hash
+        hidden = repo.manifest["redactions"].get(path) if repo.other_format else None
+        state = locate(lines, cite, digest, search=not _covers(cite, hidden))
         if state not in ("same", "changed"):
             return "moved", state
         if state == "changed":

@@ -1,4 +1,4 @@
-# Pack format (version 1.4)
+# Pack format (version 1.5)
 
 A pack is a folder, by default `<data dir>/packs/<repo>-<hash>/` (`%LOCALAPPDATA%\ragpack-data` on Windows, `~/.local/share/ragpack` elsewhere, `RAGPACK_HOME` overrides).
 
@@ -62,12 +62,13 @@ Token counts use the bundled embedding model's `tokenizer.json` (BAAI/bge-small-
 ## Incremental rescans
 
 - `manifest.incremental` counts the work of the last scan: `files_parsed`, `files_reused` (code-map entries kept because the file's sha256 did not change), `chunks_embedded` and `chunks_reused` (vectors kept because the chunk text's sha256 did not change).
-- Reuse needs a previous pack of the same format and ragpack version; any other pack is rescanned in full. Delete the pack folder to force a full scan.
+- Reuse needs a previous pack of the same format and ragpack version; any other pack is rescanned in full. Delete the pack folder to force a full scan. A change of the redaction rules raises the format, so the new rules reach unchanged files too.
 - A code-map file with `parsed: false` had its symbols skipped because the time budget ran out; the next scan parses it.
 
 ## Versions
 
 - **1.3**: code-map `import_names` and `imports` on files, `depends_on` on modules, dependency sections in `tree.md` (feature 008); `anchors` in document frontmatter and manifest entries, `stale_citations` in manifest entries, per-range staleness and re-anchoring on rescan (feature 007). 1.0 to 1.2 packs still load (a file without `imports` has no edges) and are rescanned in full; their documents keep file-level staleness until rewritten.
+- **1.5**: new redaction rules ([security.md](security.md#values-that-cannot-be-secrets)); `test_file` on findings in test files, with severity `low` for the general rules; every package in `sbom.cdx.json` (feature 010). Older packs still load, keep their findings until the next scan and are then rescanned in full; their documents stay fresh ([freshness.md](freshness.md#packs-from-an-older-format)).
 - **1.4**: `writer` on each document (feature 009).
 - **1.2**: `tokens` on documents and chunks, `manifest.tokenizer`, `manifest.language` from `ragpack.toml`, `findings.sarif`, `sbom.cdx.json`, `steering.json`, `pages/<id>` documents, `sbom` in `skipped_checks`, token counts in `llms.txt` (feature 005); `manifest.incremental`, code-map `parsed: false`, `embedding_model` carried over by a scan that skips the index stage (feature 004). 1.0 and 1.1 packs still load and are rescanned in full; a document or chunk without `tokens` is counted when needed.
 - **1.1**: chunk `status`, finding `end_line`, citation candidates, table-row labels, atomic locked writes. 1.0 packs still load: a chunk without `status` is `current`, a finding without `end_line` covers one line.

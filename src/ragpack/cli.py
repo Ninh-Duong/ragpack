@@ -108,7 +108,6 @@ def cmd_scan(args):
             _emit({"stage": stage, "status": status, "elapsed": elapsed, **extra})
 
     start = time.monotonic()
-    llm.refuse_while_writing(args.out or pack_dir_for(Path(args.repo)))
     s = scan(Path(args.repo), args.profile, args.out, progress)
     _write_docs(args, s, progress, start)
     if args.progress:  # one JSON object per line, so the app can stream it

@@ -77,7 +77,7 @@ def test_older_format_pack_rescans_in_full(sample_repo):
     pk.scan(sample_repo, "quick")
     pack = pack_dir_for(sample_repo)
     manifest = pk.load_manifest(pack)
-    assert manifest["pack_format_version"] == "1.4"
+    assert manifest["pack_format_version"] == "1.5"
     manifest["pack_format_version"] = "1.1"
     del manifest["incremental"]
     pk.save_manifest(pack, manifest)

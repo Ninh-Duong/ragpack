@@ -2,6 +2,7 @@ import pytest
 from conftest import FAKE_AWS_KEY
 
 from ragpack import ingest, profiles
+from ragpack import pack as pk
 from ragpack.redact import redact_text
 
 
@@ -10,6 +11,21 @@ def test_list_files_excludes_secret_and_ignored(sample_repo):
     assert "src/app/main.py" in files
     assert ".env" not in files and "build/out.txt" not in files
     assert {"path": ".env", "reason": "secret file"} in skipped
+
+
+def test_scan_into_a_folder_of_the_repository(sample_repo):
+    pack = sample_repo / "rag"
+    for _ in range(2):  # the second scan finds the files of the first
+        pk.scan(sample_repo, "quick", out=pack)
+        files = pk.load_manifest(pack)["files"]
+        assert "README.md" in files and not any(f.startswith("rag/") for f in files)
+    assert {"path": "rag", "reason": "pack folder"} in pk.load_manifest(pack)["skipped_paths"]
+
+
+def test_scan_into_the_repository_root_skips_only_the_lock_file(sample_repo):
+    pk.scan(sample_repo, "quick", out=sample_repo)
+    files = pk.load_manifest(sample_repo)["files"]
+    assert "README.md" in files and "write-run.lock" not in files
 
 
 def test_profile_limit_recorded(sample_repo):
