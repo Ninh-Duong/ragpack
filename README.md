@@ -16,7 +16,7 @@ Scanners and the embedding model are optional at development time; see [docs/dev
 ## First scan
 
 ```sh
-uv run ragpack scan path/to/repo --profile quick
+uv run ragpack scan path/to/repo --profile quick --writer claude-code   # or --writer none: scan only
 uv run ragpack query path/to/repo "how do I run this project?"
 ```
 

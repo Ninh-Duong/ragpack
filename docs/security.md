@@ -43,4 +43,4 @@ Each scan writes two standard files into the pack:
 
 ## Models and agents
 
-With the default agent workflow, code reaches the agent only through redacted MCP results. With `ragpack generate`, files are read through the same redaction before the prompt is built; the provider used is recorded in `manifest.writer`. Text from `ragpack.toml` is redacted and path-scrubbed before it is stored in `steering.json` or added to a brief.
+With the default agent workflow, code reaches the agent only through redacted MCP results. When ragpack runs Claude Code (`--writer claude-code`), it switches off every tool and every configured MCP server, starts it in an empty folder and sends redacted text only, so text in the repository cannot make it run commands or change files; the process ends with ragpack. With `ragpack generate`, files are read through the same redaction before the prompt is built; the provider used is recorded in `manifest.writer`. Text from `ragpack.toml` is redacted and path-scrubbed before it is stored in `steering.json` or added to a brief.
