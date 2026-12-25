@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 
 from ragpack import __version__
+from ragpack.settings import WRITERS
 
 
 def _print(args, data, text: str | None = None) -> None:
@@ -25,60 +26,131 @@ def _model_args(args) -> tuple[str, str | None, dict]:
     return provider, model, {"ollama_url": getattr(args, "ollama_url", None) or saved["ollama_url"]}
 
 
+def _end_process() -> None:
+    """End ragpack and the agents it started, also while worker threads still wait for an answer."""
+    import os
+    import signal
+    os.kill(os.getpid(), signal.SIGTERM)
+
+
+def _emit(data: dict) -> None:
+    """One JSON line of a --progress run, sent at once so the app can stream it."""
+    try:
+        print(json.dumps(data), flush=True)
+    except OSError:  # the reader (the app) is gone: nobody waits for the documents
+        _end_process()
+
+
+def _choose_writer(args, default: str) -> tuple[str, bool]:
+    """(writer, chosen): --writer, else the saved setting, else today's default, which counts as not chosen."""
+    from ragpack import settings
+    writer = args.writer or settings.load()["writer"]
+    return (writer, True) if writer else (default, False)
+
+
+def _not_ready(writer: str) -> str | None:
+    """The next step when the writer cannot be used now, else None."""
+    from ragpack import writers
+    current = writers.state(writer)
+    return None if current["state"] == "ready" else current["hint"] or f"{current['name']} is not ready"
+
+
+def _generate(args, pack: Path, writer: str) -> list[dict]:
+    """Run llm.generate with the chosen writer, print its events with --progress, then index what was written."""
+    from ragpack import index, llm
+    provider, model, kw = _model_args(args) if writer == "own-model" else (writer, None, {})
+    try:
+        results = llm.generate(pack, provider, model, _emit if args.progress else None, **kw)
+    except KeyboardInterrupt:
+        _end_process()
+        raise
+    if any(r["ok"] for r in results):
+        index.build(pack)
+    return results
+
+
 def _write_docs(args, s: dict, progress, start: float) -> None:
-    """With an own model configured, write the pending documents; model errors stay per document."""
+    """Write the pending documents with the chosen writer; no writer problem ever fails the scan."""
     import time
 
-    from ragpack import index, llm, settings
-    if args.no_generate or settings.load()["provider"] == "none":
+    from ragpack import llm, settings
+    own = settings.load()["provider"] != "none"
+    writer, chosen = ("none", True) if args.no_generate else _choose_writer(args, "own-model" if own else "none")
+    if writer == "none":
         return
-    progress("write docs", "running", round(time.monotonic() - start, 1))
-    provider, model, kw = _model_args(argparse.Namespace())
-    pack = Path(s["pack"])
+    todo = [p["doc_id"] for p in s["pending"]]
+    if todo:
+        progress("write docs", "running", round(time.monotonic() - start, 1), pack=s["pack"], total=len(todo))
     try:
-        s["documents"] = llm.generate(pack, provider, model, **kw)
-    except Exception as e:  # noqa: BLE001 - e.g. an API error: the deterministic pack stands
-        s["documents"] = [{"doc_id": p["doc_id"], "ok": False, "error": f"{type(e).__name__}: {e}"}
-                          for p in s["pending"]]
+        problem = _not_ready(writer) if chosen and todo else None
+        s["documents"] = [] if problem else _generate(args, Path(s["pack"]), writer)
+    except Exception as e:  # noqa: BLE001 - e.g. another run holds the pack: the deterministic pack stands
+        problem = llm.reason(e)
+    if problem:
+        s["documents"] = llm.skip_all(todo, problem, _emit if args.progress else None)
     written = {r["doc_id"] for r in s["documents"] if r["ok"]}
     s["pending"] = [p for p in s["pending"] if p["doc_id"] not in written]
-    if written:
-        index.build(pack)
+
+
+def _doc_line(r: dict) -> str:
+    return f"{r['doc_id']}: {'written' if r['ok'] else r['citation_errors'] or r['error']}"
 
 
 def cmd_scan(args):
     import time
 
+    from ragpack import llm
     from ragpack.pack import scan
+    from ragpack.paths import pack_dir_for
 
-    def progress(stage, status, elapsed):
+    def progress(stage, status, elapsed, **extra):
         if args.progress:
-            print(json.dumps({"stage": stage, "status": status, "elapsed": elapsed}), flush=True)
+            _emit({"stage": stage, "status": status, "elapsed": elapsed, **extra})
 
     start = time.monotonic()
+    llm.refuse_while_writing(args.out or pack_dir_for(Path(args.repo)))
     s = scan(Path(args.repo), args.profile, args.out, progress)
     _write_docs(args, s, progress, start)
     if args.progress:  # one JSON object per line, so the app can stream it
-        print(json.dumps(s), flush=True)
+        _emit(s)
         return
     pending = ", ".join(p["doc_id"] for p in s["pending"]) or "none"
-    docs = "".join(f"\nDocument {r['doc_id']}: {'written' if r['ok'] else r.get('error') or r['citation_errors']}"
-                   for r in s.get("documents", []))
+    docs = "".join(f"\nDocument {_doc_line(r)}" for r in s.get("documents", []))
     skipped = ", ".join(c["check"] for c in s["skipped_checks"]) or "none"
     _print(args, s, f"Pack: {s['pack']}\nFiles: {s['files']} (skipped {s['skipped_paths']})\n"
                     f"Findings: {s['findings']}\nSkipped checks: {skipped}\nPending documents: {pending}\n"
                     f"Time: {s['budget']['used']}s of {s['budget']['seconds']}s{docs}")
 
 
+def _generate_writer(args) -> str:
+    """The writer of `generate`; own-model flags without --writer mean the own model, as before --writer existed."""
+    own_flags = args.provider or args.model or args.ollama_url
+    if own_flags and not args.writer:
+        return "own-model"
+    writer, chosen = _choose_writer(args, "own-model")
+    if own_flags and writer != "own-model":
+        raise ValueError("--provider, --model and --ollama-url need --writer own-model")
+    if writer == "none":
+        raise ValueError("no writer chosen; use --writer claude-code or --writer own-model")
+    problem = _not_ready(writer) if chosen and not args.provider else None
+    if problem:
+        raise ValueError(problem)
+    return writer
+
+
 def cmd_generate(args):
-    from ragpack import index, llm
     from ragpack.paths import resolve_pack
-    pack = resolve_pack(args.pack)
-    provider, model, kw = _model_args(args)
-    results = llm.generate(pack, provider, model, **kw)
-    index.build(pack)
-    _print(args, results, "\n".join(f"{r['doc_id']}: {'ok' if r['ok'] else r.get('error') or r['citation_errors']}"
-                                    for r in results) or "Nothing to write.")
+    results = _generate(args, resolve_pack(args.pack), _generate_writer(args))
+    if args.progress:
+        _emit({"documents": results})
+        return
+    _print(args, results, "\n".join(_doc_line(r) for r in results) or "Nothing to write.")
+
+
+def cmd_writers(args):
+    from ragpack import writers
+    rows = writers.states()
+    _print(args, rows, "\n".join(f"{w['id']:<12} {w['state']:<15} {w['hint']}".rstrip() for w in rows))
 
 
 def cmd_index(args):
@@ -238,7 +310,7 @@ def _desktop_commands(add) -> None:
         c = add(name, help=f"{name} the ragpack MCP server for an AI client")
         c.add_argument("client", choices=["claude-code", "claude-desktop", "codex", "antigravity"])
         c.set_defaults(func=cmd_connect)
-    st = add("settings", help="own-model settings; set-key reads the key from stdin")
+    st = add("settings", help="writer and own-model settings; set-key reads the key from stdin")
     st.add_argument("action", nargs="?", choices=["show", "set", "set-key", "remove-key"], default="show")
     st.add_argument("key", nargs="?")
     st.add_argument("value", nargs="?")
@@ -252,21 +324,16 @@ def _desktop_commands(add) -> None:
     oc.set_defaults(func=cmd_open_citation)
 
 
-def parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="ragpack", description="Scan a repository into a RAG Pack.")
-    p.add_argument("--version", action="version", version=__version__)
-    common = argparse.ArgumentParser(add_help=False)
-    common.add_argument("--json", action="store_true", help="machine-readable output")
-    sub = p.add_subparsers(dest="command", required=True)
-    add = lambda name, **kw: sub.add_parser(name, parents=[common], **kw)  # noqa: E731
+def _write_commands(add, sub) -> None:
+    """Commands that call a writer or a model."""
     s = add("scan", help="deterministic scan of a local git repository")
     s.add_argument("repo")
     s.add_argument("--profile", default="standard", choices=["quick", "standard", "deep"])
     s.add_argument("--out", type=Path)
     s.add_argument("--progress", action="store_true", help="print one JSON line per stage")
-    s.add_argument("--no-generate", action="store_true", help="do not write documents with the own model")
+    s.add_argument("--no-generate", action="store_true", help="same as --writer none")
     s.set_defaults(func=cmd_scan)
-    for name, func, help_ in (("generate", cmd_generate, "write pending documents with your own model"),
+    for name, func, help_ in (("generate", cmd_generate, "write pending and stale documents"),
                               ("eval", cmd_eval, "self-evaluation with your own model")):
         g = add(name, help=help_)
         g.add_argument("pack")
@@ -275,6 +342,19 @@ def parser() -> argparse.ArgumentParser:
         g.add_argument("--ollama-url", help="default: settings ollama_url")
         g.set_defaults(func=func)
     sub.choices["eval"].add_argument("--questions", type=int, default=20)
+    sub.choices["generate"].add_argument("--progress", action="store_true", help="print one JSON line per event")
+    for name in ("scan", "generate"):
+        sub.choices[name].add_argument("--writer", choices=WRITERS, help="who writes the documents; default: settings")
+
+
+def parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="ragpack", description="Scan a repository into a RAG Pack.")
+    p.add_argument("--version", action="version", version=__version__)
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--json", action="store_true", help="machine-readable output")
+    sub = p.add_subparsers(dest="command", required=True)
+    add = lambda name, **kw: sub.add_parser(name, parents=[common], **kw)  # noqa: E731
+    _write_commands(add, sub)
     i = add("index", help="rebuild chunks, embeddings and llms.txt")
     i.add_argument("pack")
     i.set_defaults(func=cmd_index)
@@ -300,7 +380,7 @@ def parser() -> argparse.ArgumentParser:
     c.add_argument("--exit-code", action="store_true", help="exit 1 when documents are stale or citations broken")
     c.set_defaults(func=cmd_check)
     for name, func in (("profiles", cmd_profiles), ("mcp", cmd_mcp),
-                       ("clients", cmd_clients), ("version", cmd_version)):
+                       ("clients", cmd_clients), ("writers", cmd_writers), ("version", cmd_version)):
         add(name).set_defaults(func=func)
     _desktop_commands(add)
     return p

@@ -155,7 +155,7 @@ class _Repo:
 
 
 def _candidates(body: str, files: dict) -> list[str]:
-    found = (m.group(0)[1:-1] for m in pk.CITATION.finditer(body))
+    found = (m.group(0)[1:-1] for m in pk.CITATION.finditer(pk.without_diagrams(body)))
     return list(dict.fromkeys(c for c in found if parse(c)[0] in files or "/" in parse(c)[0]
                               or pk.FILE_EXTENSION.search(parse(c)[0])))
 

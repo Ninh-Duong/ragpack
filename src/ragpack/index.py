@@ -10,7 +10,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 from ragpack import jsonio
-from ragpack.pack import CITATION, doc_path, line_counts, load_json, load_manifest, read_document
+from ragpack.pack import CITATION, doc_path, line_counts, load_json, load_manifest, read_document, without_diagrams
 from ragpack.paths import assets_dir
 
 EMBED_MODEL = "BAAI/bge-small-en-v1.5"
@@ -52,7 +52,7 @@ def doc_chunks(pack: Path, counts: dict[str, int]) -> list[dict]:
             if not part.strip():
                 continue
             heading = part.splitlines()[0].lstrip("# ").strip()
-            cites = sorted({m.group(0)[1:-1] for m in CITATION.finditer(part) if m.group(1) in counts})
+            cites = sorted({m.group(0)[1:-1] for m in CITATION.finditer(without_diagrams(part)) if m.group(1) in counts})
             out.append({"id": f"{d['id']}#{_slug(heading)}", "doc": d["id"], "section": heading,
                         "text": part.strip(), "citations": cites, "symbols": [],
                         "language": manifest.get("language", "en"),

@@ -47,20 +47,26 @@ def _os_unlock(fh) -> None:
         fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
 
 
+class LockedError(TimeoutError):
+    """Another thread or process holds the lock."""
+
+
 @contextlib.contextmanager
-def locked(path: Path):
-    """Hold the lock for `path` (threads and processes); raise TimeoutError after LOCK_TIMEOUT seconds."""
+def locked(path: Path, timeout: float | None = None):
+    """Hold the lock for `path` (threads and processes); raise LockedError after `timeout` seconds
+    (default LOCK_TIMEOUT; 0 gives up at once). The system releases it when the process dies."""
     path = Path(path)
-    deadline = time.monotonic() + LOCK_TIMEOUT
+    timeout = LOCK_TIMEOUT if timeout is None else timeout
+    deadline = time.monotonic() + timeout
     tlock = _thread_lock(path)
-    if not tlock.acquire(timeout=LOCK_TIMEOUT):
-        raise TimeoutError(f"{path.name} is locked by another writer; nothing was changed")
+    if not tlock.acquire(timeout=timeout):
+        raise LockedError(f"{path.name} is locked by another writer; nothing was changed")
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         with open(path.with_name(path.name + ".lock"), "a+b") as fh:
             while not _try_os_lock(fh):
-                if time.monotonic() > deadline:
-                    raise TimeoutError(f"{path.name} is locked by another process; nothing was changed")
+                if time.monotonic() >= deadline:
+                    raise LockedError(f"{path.name} is locked by another process; nothing was changed")
                 time.sleep(_POLL)
             try:
                 yield

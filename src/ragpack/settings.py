@@ -6,8 +6,9 @@ from pathlib import Path
 from ragpack.paths import data_dir
 
 SERVICE, USER = "ragpack", "anthropic"
-DEFAULTS = {"provider": "none", "model": "", "ollama_url": "http://localhost:11434", "api_key_set": False}
-CHOICES = {"provider": {"none", "claude", "ollama"}}
+WRITERS = ("claude-code", "own-model", "none")  # who writes the documents; "" means not chosen yet
+DEFAULTS = {"provider": "none", "model": "", "ollama_url": "http://localhost:11434", "api_key_set": False, "writer": ""}
+CHOICES = {"provider": {"none", "claude", "ollama"}, "writer": {"", *WRITERS}}
 
 
 def _file() -> Path:
@@ -29,7 +30,7 @@ def set_value(key: str, value: str) -> dict:
     if key not in DEFAULTS or key == "api_key_set":
         raise ValueError(f"unknown setting {key!r}")
     if key in CHOICES and value not in CHOICES[key]:
-        raise ValueError(f"{key} must be one of {', '.join(sorted(CHOICES[key]))}")
+        raise ValueError(f"{key} must be one of {', '.join(sorted(CHOICES[key] - {''}))}")
     return _save({**load(), key: value})
 
 
