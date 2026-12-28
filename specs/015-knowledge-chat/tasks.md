@@ -3,7 +3,7 @@
 **Plan**: [plan.md](plan.md)
 
 - [x] T1 Spec, plan, tasks, constitution 1.2.0
-- [ ] T2 Gate with the real Claude Code and Antigravity (AC-3)
+- [x] T2 Gate with the real Claude Code and Antigravity: both passed ([research.md](research.md), AC-3)
 - [ ] T3 Foundation: modules, SQL graph, masking; 50 links checked (AC-1)
 - [ ] T4 Code chunks, tokens of any language, `search`, `related`; search measured alone (AC-2, SC-001)
 - [ ] T5 Toolbox, MCP `--chat`, sources, answer, check, history (AC-4, AC-5, AC-6)
