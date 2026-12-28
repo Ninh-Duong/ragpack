@@ -22,7 +22,7 @@
 
 ## Stage B
 
-- [ ] T16 Trial of Antigravity and Codex, after the user agreed; report (AC-11)
+- [ ] T16 Trial of Antigravity and Codex, after the user agreed; report (AC-11). Antigravity: tried, not passed ([research.md](research.md)). Codex: open, the CLI is not installed
 
 ## Stage C
 
