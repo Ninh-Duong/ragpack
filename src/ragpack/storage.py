@@ -25,9 +25,9 @@ from ragpack.redact import redact_text, scrub_paths
 
 DELETING = ".deleting"
 RETRY_SECONDS = 3.0  # antivirus and search indexers hold new files for a moment
-LOCAL_ONLY = {"repo_path.json", "eval/draft.json"}
+LOCAL_ONLY = {"repo_path.json", "eval/draft.json", "code.jsonl"}
 FILES = ["codemap.json", "findings.json", "findings.sarif", "sbom.cdx.json", "steering.json", "chunks.jsonl",
-         "vectors.npy", "llms.txt", "llms-full.txt", "eval/report.json", "eval/draft.json", "repo_path.json"]
+         "code.jsonl", "vectors.npy", "llms.txt", "llms-full.txt", "eval/report.json", "eval/draft.json", "repo_path.json"]
 MANIFEST = "manifest.json"
 MARKS = ("codemap.json", "chunks.jsonl", "vectors.npy", "findings.sarif", "repo_path.json")  # names only ragpack uses
 MAX_PATH = 259  # Windows programs without long path support open nothing longer

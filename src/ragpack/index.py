@@ -7,6 +7,7 @@ import math
 import re
 import threading
 import time
+import unicodedata
 from collections import Counter, defaultdict
 from pathlib import Path
 
@@ -43,9 +44,22 @@ def _stem(word: str) -> str:
     return word
 
 
+def _without_accents(word: str) -> str:
+    plain = unicodedata.normalize("NFD", word.replace("đ", "d"))
+    return "".join(c for c in plain if not unicodedata.combining(c))
+
+
 def tokens(text: str) -> list[str]:
-    words = re.findall(r"[A-Za-z0-9]+", re.sub(r"([a-z])([A-Z])", r"\1 \2", text))
-    return [_stem(w.lower()) for w in words]
+    """Words in lower case, camelCase and snake_case split; a word with accents also without them."""
+    text = re.sub(r"([a-z])([A-Z])", r"\1 \2", text)
+    if text.isascii():
+        return [_stem(w) for w in re.findall(r"[a-z0-9]+", text.lower())]
+    out = []
+    for word in re.findall(r"[^\W_]+", unicodedata.normalize("NFC", text).lower()):
+        out.append(_stem(word))
+        if not word.isascii() and (plain := _without_accents(word)) != word:
+            out.append(plain)
+    return out
 
 
 def _slug(text: str) -> str:
@@ -171,7 +185,7 @@ def _vectors(texts: list[str], previous: dict, deadline: float | None, on_vector
 
 
 def build(pack: Path, deadline: float | None = None, on_vectors=None) -> dict:
-    """Write chunks, vectors and llms files. Vectors of unchanged chunk text are reused from the previous index;
+    """Write chunks, vectors, code chunks and llms files. Vectors of unchanged chunk text are reused from the previous index;
     new text is embedded in batches until `deadline` (time.monotonic) passes; on_vectors(done, total) counts them."""
     chunks = doc_chunks(pack, line_counts(pack)) + file_chunks(pack)
     from ragpack import tokens
@@ -199,6 +213,8 @@ def build(pack: Path, deadline: float | None = None, on_vectors=None) -> dict:
 
     jsonio.update_json(pack / "manifest.json", record_index)
     write_llms(pack)
+    from ragpack import search
+    search.build_code(pack)
     return {"chunks": len(chunks), "vector_search": vectors is not None, "embedded": embedded, "reused": reused}
 
 
