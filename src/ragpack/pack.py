@@ -163,7 +163,7 @@ def label_inferred(body: str, line_counts: dict[str, int]) -> tuple[str, int]:
             row, n = _label_row(line, line_counts) if in_table else (line, 0)  # first row is the header
             out.append(row)
             count += n
-        elif in_fence or not s or s.startswith("#"):
+        elif in_fence or not s or s.startswith("#") or re.fullmatch(r"-{3,}|\*{3,}|_{3,}", s):  # a rule says nothing
             flush()
             out.append(line)
         elif re.match(r"^\s*([-*+]|\d+\.)\s", line):

@@ -272,8 +272,9 @@ Answer in Markdown. Start with the line {HANDOVER} and write a handover for the 
 exactly these headings:
 {"".join(chr(10) + "## " + s for s in SECTIONS)}
 
-Use lists. Under "{SECTIONS[1]}" give each decision with its reason. Under "{SECTIONS[3]}" write questions whose answer the
-evidence does not hold, each with the evidence that raises it.
+Use lists. Under "{SECTIONS[1]}" give each decision with its reason. A reason has to be written in
+the evidence; a change alone shows none. If it is missing, write "reason not recorded" and ask for it under "{SECTIONS[3]}".
+Under "{SECTIONS[3]}" write questions whose answer the evidence does not hold, each with the evidence that raises it.
 """
 
 RULES_PART = f"""

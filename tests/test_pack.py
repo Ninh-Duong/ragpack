@@ -146,3 +146,7 @@ def test_uncited_table_rows_labeled_inferred():
     assert lines[3] == "| *(inferred)* make deploy | deploys |"
     assert lines[4] == "| *(inferred)* make x | y |"
     assert count == 1
+
+
+def test_a_horizontal_rule_is_no_statement():
+    assert pk.label_inferred("Text.\n\n---\n\n***", {}) == ("*(inferred)* Text.\n\n---\n\n***", 1)
