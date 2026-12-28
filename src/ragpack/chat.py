@@ -37,7 +37,7 @@ _CODE = re.compile(r"`([^`\n]+)`")
 _NAME = re.compile(r"[@#]*[^\W\d][\w@#$]*")
 _CAMEL = re.compile(r"\b[A-Z][a-z0-9]+(?:[A-Z][a-z0-9]+)+\b")
 _WORDY = re.compile(r"(?i)^(?:javascript|typescript|github|"
-                    r"null|true|false|none|select|insert|update|delete|from|join|where|exec|int|bit|n?varchar|string)$")
+                    r"null|true|false|none|select|insert|update|delete|from|join|where|exec|int|bit|n?varchar|max|string)$")
 
 INSTRUCTIONS = f"""You answer questions about one software repository. You know it only through your tools.
 
@@ -103,7 +103,7 @@ def _names(unit: str, cites: list[str], owners: bool = False) -> list[str]:
     spans = [s.strip() for s in _CODE.findall(unit)] + re.findall(r"\b\w+_\w+\b", rest) + _CAMEL.findall(rest)
     out = []
     for span in spans:
-        if re.search(r"\s", re.sub(r"\[[^\]]*\]", "x", span)) or "/" in span:  # a piece of code, or a path
+        if re.search(r"\s", re.sub(r"\[[^\]]*\]", "x", span)) or "/" in span or span[:1] == "<":  # code, a path, a mask
             continue
         parts = _NAME.findall(span)
         if parts and not _WORDY.match(parts[-1]):

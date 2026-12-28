@@ -44,7 +44,7 @@ The check compares names of files, functions and tables. It does not find every 
 
 - Your question, the earlier turns of the chat and the parts of the pack that the model reads go to the provider named below the question box. Secrets, e-mail addresses and phone numbers are removed first. Ollama on your own computer sends nothing out, except for its cloud models.
 - Chats are stored in the data folder of ragpack on your computer, outside the pack and the repository.
-- **Use data about people** lets the model see who changed which module. It is off in every new chat, and off again when you leave the screen.
+- **Use data about people** lets the model see who changed which module. It is off in every new chat, and off again when you leave the screen. While it is off, earlier answers that used this data are not sent either.
 
 ## How an answer is made
 
