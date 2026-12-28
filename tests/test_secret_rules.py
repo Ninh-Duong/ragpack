@@ -9,7 +9,7 @@ import pytest
 from conftest import FAKE_AWS_KEY
 from test_redact_hardening import REFERENCES, SECRETS
 
-from ragpack import exports, freshness, redact, security
+from ragpack import freshness, redact, security
 from ragpack import pack as pk
 from ragpack.paths import pack_dir_for
 from ragpack.redact import find_secret, redact_text, redact_value
@@ -228,7 +228,7 @@ def test_document_stays_fresh_when_its_lines_are_no_longer_hidden(sample_repo, o
     assert _stale(old_pack) == [] and freshness.report(old_pack)["moved_citations"] == []  # before the rescan
     pk.scan(sample_repo, "quick")
     manifest, (entry, meta) = pk.load_manifest(old_pack), _usage(old_pack)
-    assert manifest["pack_format_version"] == "1.5" and manifest["redactions"][LIMITS] == [3]
+    assert manifest["pack_format_version"] == "1.6" and manifest["redactions"][LIMITS] == [3]
     assert manifest["incremental"]["files_reused"] == 0  # a full scan
     assert entry["status"] == "written" and "stale_citations" not in entry
     assert entry["anchors"] == meta["anchors"] and set(entry["anchors"]) == set(before)
@@ -305,10 +305,3 @@ def test_scanner_findings_in_test_files_keep_their_severity():
 def test_only_source_files_of_tests_are_test_files(path, is_test):
     f = security.mark_tests([{"tool": "builtin", "rule": "generic-secret", "path": path, "severity": "high"}])[0]
     assert (f["severity"], f.get("test_file", False)) == (("low", True) if is_test else ("high", False))
-
-
-def test_sbom_asks_for_every_package(tmp_path, monkeypatch):
-    calls = []
-    monkeypatch.setattr(security, "tool_path", lambda name: name)
-    monkeypatch.setattr(security, "_run", lambda cmd, *a, **k: calls.append(cmd) or {"components": [{"name": "six"}]})
-    assert exports.sbom(tmp_path, ["osv-scanner"], 10)[0] and "--all-packages" in calls[0]

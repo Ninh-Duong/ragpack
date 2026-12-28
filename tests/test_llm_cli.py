@@ -96,9 +96,9 @@ def _fake_anthropic(monkeypatch, reply):
 
 def test_claude_streams_with_same_parameters(monkeypatch):
     calls = _fake_anthropic(monkeypatch, lambda kw: ("end_turn", "hello"))
-    assert llm._claude("the prompt", "claude-opus-5-5", "test-key") == "hello"
+    assert llm._claude("the prompt", llm.DEFAULT_MODELS["claude"], "test-key") == "hello"
     kw = calls[0]
-    assert kw["model"] == "claude-opus-5-5" and kw["max_tokens"] == 16000
+    assert kw["model"] == "claude-opus-5-6" and kw["max_tokens"] == 64000
     assert kw["betas"] == ["server-side-fallback-2026-07-01"] and kw["fallbacks"] == "default"
     assert kw["output_config"] == {"effort": "high"}
     assert kw["messages"] == [{"role": "user", "content": "the prompt"}]

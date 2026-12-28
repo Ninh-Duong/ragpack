@@ -1,4 +1,4 @@
-import { marked } from "marked";
+import { Marked } from "marked";
 import { Finding, mountFindings } from "../findings";
 import { run } from "../sidecar";
 import { mountLocation } from "../storage";
@@ -9,12 +9,23 @@ interface Show { manifest: any; documents: Record<string, { status: string; meta
 /** What the screen shows; `data` is replaced while documents are being written. */
 interface View { pack: string; data: Show; doc?: string; show?: (id: string, quiet?: boolean) => Promise<void> }
 
-const CITE = /\[([^\[\]\s:]+)(?::(\d+)(?:-(\d+))?)?\](?!\()/g;
+const CITE = /\[([^\[\]\s:]+)(?::(\d+)(?:-(\d+))?)?\](?!\()/;
+const CITE_HERE = new RegExp(`^${CITE.source}`);
 
 function renderMarkdown(body: string, files: Record<string, string>): string {
-  const linked = body.replace(CITE, (m, path, start) => files[path]
-    ? `<a href="#" class="cite" data-cite="${esc(path)}:${start ?? 1}">${esc(m)}</a>` : m);
-  const html = marked.parse(linked, { async: false }) as string;
+  const markdown = new Marked({
+    renderer: { html: ({ text, block }) => block ? `<p>${esc(text)}</p>` : esc(text) },  // raw HTML is shown, never used
+    extensions: [{
+      name: "cite", level: "inline",
+      start: (src) => src.match(CITE)?.index,
+      tokenizer(src) {
+        const m = CITE_HERE.exec(src);
+        return m && typeof files[m[1]] === "string" ? { type: "cite", raw: m[0], target: `${m[1]}:${m[2] ?? 1}` } : undefined;
+      },
+      renderer: (t) => `<a href="#" class="cite" data-cite="${esc(t.target)}">${esc(t.raw)}</a>`,
+    }],
+  });
+  const html = markdown.parse(body, { async: false }) as string;
   return html.replace(/<(p|li)>\*?\(inferred\)\*?|<(p|li)><em>\(inferred\)<\/em>/g,
     (_m, a, b) => `<${a ?? b} class="inferred"><span class="inferred-label">Inferred</span> `);
 }
@@ -82,24 +93,50 @@ function docOrder(ids: string[]): string[] {
   return [...ids].sort((a, b) => place(a) - place(b) || a.localeCompare(b));
 }
 
-/** Citations open the file in the editor; the last error stays in one place above the text. */
-function openCitations(v: View, panel: HTMLElement): void {
+/** What a link in a document means: a web page, a scanned file, a document of this pack, or nothing. */
+function linkTarget(v: View, href: string): { args?: string[]; doc?: string } {
+  if (/^https?:\/\//i.test(href)) return { args: ["open-link", href] };
+  if (/^([a-z][a-z\d+.-]*:|[#/\\])/i.test(href)) return {};
+  let path: string;
+  try {
+    path = decodeURIComponent(href.replace(/[?#].*$/, "")).replace(/^(\.\/)+/, "");
+  } catch {
+    return {};
+  }
+  if (typeof v.data.manifest.files[path] === "string") {
+    return { args: ["open-citation", v.pack, `${path}:${/#L(\d+)/.exec(href)?.[1] ?? 1}`] };
+  }
+  const id = path.replace(/^(\.\.\/)+/, "").replace(/^docs\//, "").replace(/\.md$/, "");
+  return Object.keys(v.data.documents).includes(id) ? { doc: id } : {};
+}
+
+/** Links never leave the app: citations and files open in the editor, web pages in the browser.
+    The last error stays in one place above the text. */
+function openLinks(v: View, panel: HTMLElement): void {
   panel.insertAdjacentHTML("afterbegin", `<div class="sticky-error" data-error></div>`);
   const error = panel.querySelector<HTMLElement>("[data-error]")!;
   let request = 0;
-  panel.addEventListener("click", async (e) => {
-    const cite = (e.target as HTMLElement).closest<HTMLAnchorElement>("a[data-cite]");
-    if (!cite) return;
-    e.preventDefault();
+  const follow = async (e: MouseEvent) => {
+    const link = (e.target as Element).closest("a");
+    if (!link) return;
+    e.preventDefault();  // also for a middle click or Ctrl+click, which would open a window
+    if (e.button > 1) return;
+    const cite = link.getAttribute("data-cite");
+    const href = link.getAttribute("href") ?? "";
+    const { args, doc } = cite ? { args: ["open-citation", v.pack, cite], doc: undefined } : linkTarget(v, href);
+    if (doc && panel.querySelector("#doc")) await v.show?.(doc);
+    if (!args) return;
     const mine = ++request;
     error.innerHTML = "";
     try {
-      await run(["open-citation", v.pack, cite.dataset.cite!]);
+      await run(args);
     } catch (err) {
       const reason = err instanceof Error ? err.message : String(err);
-      if (mine === request) error.innerHTML = errorBox(`Could not open ${cite.dataset.cite}: ${reason}`);
+      if (mine === request) error.innerHTML = errorBox(`Could not open ${cite ?? href}: ${reason}`);
     }
-  });
+  };
+  panel.addEventListener("click", follow);
+  panel.addEventListener("auxclick", follow);
 }
 
 function documentsTab(v: View, panel: HTMLElement): void {
@@ -110,7 +147,7 @@ function documentsTab(v: View, panel: HTMLElement): void {
   panel.innerHTML = `<div class="split"><nav aria-label="Documents"><ul class="doclist">${items(ids.filter((id) => !isModule(id)))}</ul>
     ${modules.length ? `<h2 class="list-title" id="modules-title">Modules</h2><ul class="doclist" aria-labelledby="modules-title">${items(modules)}</ul>` : ""}</nav>
     <article class="doc" id="doc" aria-live="polite"></article></div>`;
-  openCitations(v, panel);
+  openLinks(v, panel);
   const show = v.show = async (id: string, quiet = false) => {
     v.doc = id;
     const d = v.data.documents[id];
@@ -218,7 +255,7 @@ export async function renderPack(main: HTMLElement, pack?: string): Promise<void
     fresh.setAttribute("aria-labelledby", `tab-${k}`);
     panel.replaceWith(fresh);
     if (k === "docs") documentsTab(v, fresh);
-    else if (k === "tree") { fresh.innerHTML = `<article class="doc">${renderMarkdown(v.data.documents.tree?.body ?? "", v.data.manifest.files)}</article>`; openCitations(v, fresh); renderMermaid(fresh); }
+    else if (k === "tree") { fresh.innerHTML = `<article class="doc">${renderMarkdown(v.data.documents.tree?.body ?? "", v.data.manifest.files)}</article>`; openLinks(v, fresh); renderMermaid(fresh); }
     else if (k === "findings") mountFindings(fresh, v.pack, v.data.findings, v.data.manifest.skipped_checks ?? []);
     else evalTab(v.data, fresh);
   };

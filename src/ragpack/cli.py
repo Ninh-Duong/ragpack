@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -228,6 +229,11 @@ def _removed_text(repo: str, pack: str, r: dict) -> str:
 
 def cmd_repos(args):
     from ragpack import registry
+    if args.move:
+        from ragpack import storage
+        r = storage.move(*args.move)
+        _print(args, r, f"{r['path']} now has the pack {r['pack']}")
+        return
     if args.remove:
         target = str(Path(args.remove).resolve())
         pack = next((e["pack"] for e in registry.load() if e["path"] == target), "")
@@ -297,6 +303,18 @@ def cmd_open_citation(args):
     else:
         open_path(target)
     _print(args, {"opened": str(target), "line": int(line)}, f"Opened {target}:{line}")
+
+
+def cmd_open_link(args):
+    """Open a web address from a document in the browser; documents are untrusted, so nothing but http(s) passes."""
+    import webbrowser
+    from urllib.parse import urlsplit
+    parts = urlsplit(args.url)  # it drops some control characters, so the text itself is checked too
+    if parts.scheme not in ("http", "https") or not parts.hostname or re.search(r"[\x00-\x20\x7f\\]", args.url):
+        raise ValueError("only http and https links are opened")
+    if not webbrowser.open(args.url):
+        raise ValueError("no browser could be opened")
+    _print(args, {"opened": args.url}, f"Opened {args.url}")
 
 
 def _bytes(n: float) -> str:
@@ -392,7 +410,9 @@ def cmd_check(args):
 def _desktop_commands(add) -> None:
     """Commands the desktop app calls: repository list, client connections, settings, pack view."""
     r = add("repos", help="scanned repositories and their status")
-    r.add_argument("--remove", metavar="PATH")
+    change = r.add_mutually_exclusive_group()
+    change.add_argument("--remove", metavar="PATH")
+    change.add_argument("--move", nargs=2, metavar=("OLD", "NEW"), help="keep the pack of a repository that was moved")
     r.add_argument("--delete-pack", action="store_true")
     r.set_defaults(func=cmd_repos)
     for name in ("connect", "disconnect"):
@@ -411,6 +431,9 @@ def _desktop_commands(add) -> None:
     oc.add_argument("pack")
     oc.add_argument("citation")
     oc.set_defaults(func=cmd_open_citation)
+    ol = add("open-link", help="open a web link of a document in the browser")
+    ol.add_argument("url")
+    ol.set_defaults(func=cmd_open_link)
 
 
 def _storage_commands(add) -> None:

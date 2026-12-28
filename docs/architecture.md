@@ -29,8 +29,8 @@ flowchart TD
 ## Scan speed and the time budget
 
 - One deadline (start + profile budget) covers every stage. Scanners run on a background thread during the file pass; each gets only the time left and is stopped at the deadline.
-- After the deadline, files are still hashed and redacted (packs never carry secrets), but symbols are no longer parsed, the index stage is skipped and embedding stops between batches. Each cut is listed in `manifest.skipped_checks`.
-- Rescans reuse the code-map entries of files whose sha256 did not change and the vectors of unchanged chunk text, so their cost follows what changed (see [pack-format.md](pack-format.md#incremental-rescans)).
+- After the deadline, files are still hashed and redacted (packs never carry secrets), but symbols are no longer parsed, the index stage is skipped and embedding stops between batches, keeping the finished vectors. Each cut is listed in `manifest.skipped_checks`.
+- Rescans reuse the code-map entries of files whose sha256 did not change and the vectors of unchanged chunk text, and the osv-scanner result while no package file changed, so their cost follows what changed (see [pack-format.md](pack-format.md#incremental-rescans)).
 
 ## Code graph
 
@@ -57,7 +57,7 @@ flowchart TD
 | `storage.py` | where packs are, their size, copies and deletion |
 | `writeback.py` | patch builder |
 | `agentfiles.py` | AGENTS.md, SKILL.md, module rules and the optional root pointer for write-back |
-| `exports.py` | `findings.sarif` (SARIF 2.1.0) and `sbom.cdx.json` (CycloneDX from osv-scanner) |
+| `exports.py` | `findings.sarif` (SARIF 2.1.0) and `sbom.cdx.json` (CycloneDX, from the packages of the one osv-scanner run) |
 | `steering.py` | reads `ragpack.toml`; steering for briefs, extra pages, output language |
 | `tokens.py` | token counts (bundled tokenizer or estimate) and `max_tokens` budgets |
 | `llm.py` | write runs: context, retries, events, own model (Claude SDK, Ollama HTTP) |

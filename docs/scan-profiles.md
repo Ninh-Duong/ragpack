@@ -14,6 +14,6 @@ Choose a profile before each scan (`--profile`, or the `profile` argument of the
 - When the budget runs out, what was cut is listed in `manifest.skipped_checks`: scanners, `codemap-symbols` (how many files were not parsed; the next scan parses them), `index` and `vector-search` ("profile time budget exceeded"), and `manifest.budget.exceeded` is true.
 - Hashing and redaction always finish, so a scan can end slightly after its budget: on the measured sample within 10% (or 1 second).
 - gitleaks does not walk git-ignored folders (build outputs, dependency folders): ragpack passes them as path allowlist entries in a temporary config that extends the default or the repository's own `.gitleaks.toml`.
-- Rescans are incremental: unchanged files (same sha256) keep their code-map entries and unchanged chunks keep their embeddings; `manifest.incremental` shows the counts.
+- Rescans are incremental: unchanged files (same sha256) keep their code-map entries and unchanged chunks keep their embeddings, also those finished before a budget ran out; the osv-scanner result is kept while no file that can name a package changed ([security.md](security.md#scanners)); `manifest.incremental` shows the counts.
 
 `ragpack profiles` prints the same table from the code (`src/ragpack/profiles.py`); the MCP `scan` tool description summarises it for agents.

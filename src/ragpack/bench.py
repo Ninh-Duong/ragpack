@@ -22,7 +22,6 @@ BENCH_DIR = Path(__file__).resolve().parents[2] / "bench"
 K = 5
 DEPTH = 10  # hits fetched per question; MRR counts the first match within these
 PROFILE = "bench"
-GENERATED_DOCS = {"tree", "security"}  # written by the scan, not by an agent
 GIT_IDENTITY = {"GIT_AUTHOR_NAME": "bench", "GIT_AUTHOR_EMAIL": "bench@example.invalid",
                 "GIT_COMMITTER_NAME": "bench", "GIT_COMMITTER_EMAIL": "bench@example.invalid",
                 "GIT_AUTHOR_DATE": "2026-01-01T00:00:00+00:00", "GIT_COMMITTER_DATE": "2026-01-01T00:00:00+00:00"}
@@ -92,7 +91,7 @@ def existence_ratio(pack: Path) -> dict:
     found: list[str] = []
     for d in pk.load_manifest(pack)["documents"]:
         p = pk.doc_path(pack, d["id"])
-        if d["id"] not in GENERATED_DOCS and d["status"] != "pending" and p.is_file():
+        if d["id"] not in pk.SCAN_DOCS and d["status"] != "pending" and p.is_file():
             found += entities(pk.read_document(p)[1])
     existing = sum(_exists(e, known) for e in found)
     return {"ratio": round(existing / len(found), 3) if found else None, "entities": len(found),
@@ -185,7 +184,7 @@ def _pooled(measured: list[dict]) -> dict:
 
 def _environment(repos: dict, symbols: int, questions: int) -> dict:
     vectors = all(isinstance(r["hybrid"], dict) and "skipped" not in r["hybrid"] for r in repos.values())
-    return {"vector_search": vectors, "embedding_model": index.EMBED_MODEL if vectors else None,
+    return {"vector_search": vectors, "embedding_model": index.EMBED_ID if vectors else None,
             "symbols": symbols, "questions": questions, "k": K, "profile": PROFILE}
 
 

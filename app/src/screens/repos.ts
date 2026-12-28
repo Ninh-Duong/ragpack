@@ -38,8 +38,8 @@ async function act(button: HTMLButtonElement, repo: Repo): Promise<string | unde
   else {
     const folder = await open({ directory: true, title: `Locate ${repo.name}` });
     if (typeof folder !== "string") return;
-    await run(["repos", "--remove", repo.path]);
-    await navigate("scan", folder);
+    const moved = await run<{ name: string; path: string }>(["repos", "--move", repo.path, folder]);
+    return `Found ${moved.name} in ${moved.path}. Its documents were kept.`;
   }
 }
 

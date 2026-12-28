@@ -25,7 +25,7 @@ from ragpack.pack import (
     write_doc,
 )
 
-DEFAULT_MODELS = {"claude": "claude-opus-5-5", "ollama": "llama3.1"}
+DEFAULT_MODELS = {"claude": "claude-opus-5-6", "ollama": "llama3.1"}
 CONTEXT_CHARS = 60_000
 FILE_CHARS = 8_000
 CLAUDE_CODE = "claude-code"
@@ -81,7 +81,7 @@ def _claude(prompt: str, model: str, api_key: str | None) -> str:
         api_key = stored_key()  # key saved by the desktop app; else the SDK's own resolution
     client = anthropic.Anthropic(api_key=api_key) if api_key else anthropic.Anthropic()
     with client.beta.messages.stream(
-        model=model, max_tokens=16000,
+        model=model, max_tokens=64000,  # thinking counts towards it
         betas=["server-side-fallback-2026-07-01"], fallbacks="default",
         output_config={"effort": "high"},
         messages=[{"role": "user", "content": prompt}],
@@ -94,15 +94,24 @@ def _claude(prompt: str, model: str, api_key: str | None) -> str:
     return "".join(b.text for b in response.content if b.type == "text")
 
 
+def _without_content(doc_id: str, cmap: dict) -> list[str]:
+    """Generated and data files a prompt only names: those of the module, or of the repository for other documents."""
+    from ragpack.codemap import NO_CONTENT, module_of
+    from ragpack.pack import module_doc_id
+    return [f["path"] for f in cmap["files"] if f["role"] in NO_CONTENT
+            and (not doc_id.startswith("modules/") or module_doc_id(module_of(f["path"])) == doc_id)]
+
+
 def _relevant_files(doc_id: str, cmap: dict) -> list[str]:
     """Context files for a document: README and entry points first, then by import PageRank (repo map), then path.
 
+    Generated and data files are never among them, see _without_content.
     Packs without an import graph rank every file the same, so the order falls back to path order."""
+    from ragpack.codemap import NO_CONTENT, module_of
     from ragpack.graph import ranked
     order = {p: i for i, p in enumerate(ranked(cmap))}
-    files = cmap["files"]
+    files = [f for f in cmap["files"] if f["role"] not in NO_CONTENT]
     if doc_id.startswith("modules/"):
-        from ragpack.codemap import module_of
         from ragpack.pack import module_doc_id
         picked = [f for f in files if module_doc_id(module_of(f["path"])) == doc_id]
         return [f["path"] for f in sorted(picked, key=lambda f: order.get(f["path"], 0))]
@@ -166,8 +175,9 @@ def _write_one(pack: Path, cmap: dict, doc_id: str, provider: str, model: str | 
     """Write one document; retry once with the citation errors. The status is what write_doc reports."""
     modules = ", ".join(f"{m['name']} ({m['files']} files)" for m in cmap["modules"])
     sizes = (AGENT_CONTEXT_CHARS, AGENT_FILE_CHARS) if provider == CLAUDE_CODE else (CONTEXT_CHARS, FILE_CHARS)
-    prompt = WRITE_PROMPT.format(doc_id=doc_id, brief=steered_brief(doc_id, cmap, pack), modules=modules,
-                                 files=_context(pack, _relevant_files(doc_id, cmap), *sizes))
+    files = (_context(pack, _relevant_files(doc_id, cmap), *sizes)
+             + _named("Generated and data files, content not included (do not cite them)", _without_content(doc_id, cmap)))
+    prompt = WRITE_PROMPT.format(doc_id=doc_id, brief=steered_brief(doc_id, cmap, pack), modules=modules, files=files)
     title = doc_id.split("/")[-1].replace("-", " ").capitalize()
     result = write_doc(pack, doc_id, title, *_answer(prompt, provider, model, kw))
     if not result["ok"]:

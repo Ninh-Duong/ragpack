@@ -98,9 +98,13 @@ def load(repo: Path) -> tuple[dict, list[str]]:
 
 
 def snapshot(repo: Path, pack: Path) -> dict:
+    """Store the steering in the pack; without configuration and warnings there is no steering.json."""
     config, warnings = load(repo)
     data = {"config": config, "warnings": warnings}
-    jsonio.write_json(pack / "steering.json", data, indent=1)
+    if config or warnings:
+        jsonio.write_json(pack / "steering.json", data, indent=1)
+    else:
+        (Path(pack) / "steering.json").unlink(missing_ok=True)
     return data
 
 

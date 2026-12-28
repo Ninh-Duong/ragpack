@@ -22,5 +22,5 @@ brief = "Tables, their relations and migrations."
 
 - Briefs reach agents in the `scan` result (`pending[].brief`) and the own model through `ragpack generate`, so both write with the same steering.
 - Problems never stop a scan: unknown keys, wrong types, a bad language tag, missing page fields, duplicate page ids, over-long text, more than 10 pages and invalid TOML are listed in `steering_warnings` (scan result) and the valid keys are used.
-- Steering text is secret-redacted and path-scrubbed, then stored in the pack as `steering.json`.
+- Steering text is secret-redacted and path-scrubbed, then stored in the pack as `steering.json`. Without a `ragpack.toml` that sets something or gives a warning, the pack has no such file.
 - ragpack's own fixed documents (`tree`, `security`) stay in English.

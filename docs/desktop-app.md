@@ -6,9 +6,9 @@ The ragpack app (Windows first) is a thin Tauri window over the same `ragpack` c
 
 | Screen | What you do |
 |---|---|
-| Repositories | See every scanned repository with status (Up to date, Changed, Missing), last scan and profile; Open, Rescan, Remove, Locate. Remove asks whether to keep or delete the data. Refreshes every 30 seconds. |
+| Repositories | See every scanned repository with status (Up to date, Changed, Missing), last scan and profile; Open, Rescan, Remove, Locate. Locate gives the pack, with its documents, to the new folder of a moved repository; a folder without the scanned commit, or one that already has a pack, is refused (`ragpack repos --move OLD NEW`). Remove asks whether to keep or delete the data. Refreshes every 30 seconds. |
 | New scan | Pick a folder, a profile (limits and time budget shown) and who writes the documents, then press Start scan once. Follow the scan stages and each document, cancel, read the result and open its folder. |
-| Pack | Tabs for Documents (Markdown with Mermaid diagrams; inferred statements marked; citations open the file), Folder tree, Findings (grouped by file), Evaluation. **Write documents (n)** writes what is unwritten or stale. **Save a copy** saves the pack elsewhere. |
+| Pack | Tabs for Documents (Markdown with Mermaid diagrams; inferred statements marked; citations and links to scanned files open the file, web links open in the browser, any other link does nothing, and raw HTML is shown as text), Folder tree, Findings (grouped by file), Evaluation. **Write documents (n)** writes what is unwritten or stale. **Save a copy** saves the pack elsewhere. |
 | Agents | Connect or disconnect ragpack for Claude Code, Claude Desktop, Codex and Antigravity. |
 | Settings | Optional own model (Claude API key or local Ollama), storage, and theme (kept by the app itself, not in `settings.json`). |
 
