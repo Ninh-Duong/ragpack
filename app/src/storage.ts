@@ -14,7 +14,7 @@ export function mountLocation(host: HTMLElement, pack: string, options: { copy: 
   );
 }
 
-interface PackInfo { pack: string; repo: string; bytes: number; documents: Record<string, number>; listed: boolean; unfinished: boolean; outside?: boolean; damaged?: boolean }
+interface PackInfo { chats?: number; people?: number; pack: string; repo: string; bytes: number; documents: Record<string, number>; listed: boolean; unfinished: boolean; outside?: boolean; damaged?: boolean }
 interface MissingPack { path: string; name: string; pack: string; exists?: boolean }
 interface Storage { data_dir: string; bytes: number; packs: PackInfo[]; missing: MissingPack[] }
 interface Copied { path: string; not_written: number; stale: number }
@@ -160,20 +160,33 @@ function copyDialog(): Promise<{ folder: string; docsOnly: boolean } | null> {
   });
 }
 
+/** A checkbox for the chats and the data about people of a pack, which are kept outside of it; "" when there are none. */
+function extrasChoice(p: PackInfo): string {
+  const count = (n = 0, one: string, many: string) => (n ? `${n} ${n === 1 ? one : many}` : "");
+  const text = [count(p.chats, "chat", "chats"), count(p.people, "person", "people")];
+  if (!text.some(Boolean)) return "";
+  const what = [text[0], text[1] && `the data about ${text[1]}`].filter(Boolean).join(" and ");
+  return `<label class="row extras"><input type="checkbox" name="extras"> Also delete ${what}</label>`;
+}
+
+type Removal = { data: boolean; extras: boolean };
+
 /** Remove from the list, or delete the data too. */
-function removeDialog(name: string, pack: string): Promise<"keep" | "delete" | null> {
+function removeDialog(name: string, pack: string): Promise<Removal | null> {
   const { dlg, ok, kind } = showDialog(`Remove ${name}?`, `<p>${REPO_SAFE}</p>
     <fieldset class="stack"><legend class="sr-only">What to remove</legend>
     ${choice("keep", "Remove from the list, keep the data", KEEP_HINT, true)}
-    ${choice("delete", "Delete the data", `<span class="mono">${esc(pack)}</span><br>Written documents must be written again.`)}</fieldset>`, "Remove");
+    ${choice("delete", "Delete the data", `<span class="mono">${esc(pack)}</span><br>Written documents must be written again.`)}<div data-extras hidden></div></fieldset>`, "Remove");
   const radios = dlg.querySelectorAll<HTMLInputElement>("input[name=kind]");
   const update = () => {
     ok.textContent = kind() === "delete" ? "Delete" : "Remove";
     ok.classList.toggle("danger", kind() === "delete");
+    dlg.querySelector("[data-extras]")?.toggleAttribute("hidden", kind() !== "delete");
   };
   dlg.addEventListener("change", update);
   run<PackInfo>(["storage", pack]).then((p) => {
     radios[1].closest("label")!.querySelector("[data-title]")!.textContent = `Delete the data (${bytes(p.bytes)})`;
+    dlg.querySelector("[data-extras]")!.innerHTML = extrasChoice(p);
     if (p.outside) radios[0].closest("label")!.querySelector(".muted")!.textContent = KEEP_OUTSIDE;
   }, (e) => {
     if (!isGone(e) || !dlg.open) return;
@@ -185,22 +198,23 @@ function removeDialog(name: string, pack: string): Promise<"keep" | "delete" | n
     if (had) ok.focus();
   });
   return new Promise((resolve) => dlg.addEventListener("close", () =>
-    resolve(dlg.returnValue === "ok" ? (kind() as "keep" | "delete") : null)));
+    resolve(dlg.returnValue === "ok" ? { data: kind() === "delete",
+      extras: !!dlg.querySelector<HTMLInputElement>("input[name=extras]")?.checked } : null)));
 }
 
-async function deletePack(pack: string, name: string): Promise<string> {
-  const r = await run<{ bytes: number; kept?: string[]; entry_kept?: boolean }>(["delete", pack, "--yes"]);
+async function deletePack(pack: string, name: string, extras: boolean): Promise<string> {
+  const r = await run<{ bytes: number; kept?: string[]; entry_kept?: boolean }>(["delete", pack, "--yes", ...(extras ? ["--with-chats"] : [])]);
   return `The data of ${name} is deleted, ${bytes(r.bytes)} freed.${r.kept?.length ? " The folder stays, because it holds other files." : ""}${
     r.entry_kept ? " Its list entry could not be removed; remove it again." : ""}`;
 }
 
 /** Asks, then removes a list entry with or without its data. Returns what was done; undefined when cancelled. */
 export async function removeRepo(repo: { path: string; name: string; pack: string }, button: HTMLButtonElement): Promise<string | undefined> {
-  const kind = await removeDialog(repo.name, repo.pack);
+  const removal = await removeDialog(repo.name, repo.pack);
   let done: string | undefined;
-  if (kind) {
-    await busy(button, kind === "delete" ? "Deleting..." : "Removing...", async () => {
-      if (kind === "delete") done = await deletePack(repo.pack, repo.name);
+  if (removal) {
+    await busy(button, removal.data ? "Deleting..." : "Removing...", async () => {
+      if (removal.data) done = await deletePack(repo.pack, repo.name, removal.extras);
       else {
         await run(["repos", "--remove", repo.path]);
         done = `${repo.name} is removed from the list.`;
@@ -267,9 +281,9 @@ export function mountStorage(host: HTMLElement): void {
     if (action === "open") return void (await openFolder(button, [p.pack]));
     const form = await confirmDialog(`Delete the data of ${p.repo}?`,
       `This folder is deleted (${bytes(p.bytes)}). Written documents must be written again. ${REPO_SAFE}`,
-      "Delete", `<p class="mono">${esc(p.pack)}</p>`);
+      "Delete", `<p class="mono">${esc(p.pack)}</p>${extrasChoice(p)}`);
     let done: string | undefined;
-    if (form) await busy(button, "Deleting...", async () => void (done = await deletePack(p.pack, p.repo)));
+    if (form) await busy(button, "Deleting...", async () => void (done = await deletePack(p.pack, p.repo, form.has("extras"))));
     return done;
   };
 

@@ -112,7 +112,7 @@ function mountAgentCard(card: HTMLElement, agent: Agent): void {
     if (!settled) return;
     msg.textContent = "";
     void loadModels();
-  });
+  }, true);
   void loadModels();
   mountStatus(card, agent.id);
   card.querySelector("form")!.addEventListener("submit", async (e) => {
@@ -123,7 +123,8 @@ function mountAgentCard(card: HTMLElement, agent: Agent): void {
     const v = fields.value();
     save.setAttribute("aria-disabled", "true");
     try {
-      await run(["agents", "set", agent.id, `--profile=${v.profile}`, `--model=${v.model}`, ...(v.effort ? [`--effort=${v.effort}`] : [])]);
+      await run(["agents", "set", agent.id, `--profile=${v.profile}`, `--model=${v.model}`, `--light=${v.light ?? ""}`,
+        ...(v.effort ? [`--effort=${v.effort}`] : [])]);
       msg.textContent = "Saved. New runs start with these values.";
       announce(`${agent.name}: defaults saved`);
       void recheck();

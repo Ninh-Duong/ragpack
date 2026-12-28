@@ -2,7 +2,7 @@ import { run } from "../sidecar";
 import { mountStorage } from "../storage";
 import { announce, errorBox, esc } from "../ui";
 
-interface Settings { provider: string; model: string; ollama_url: string; api_key_set: boolean }
+interface Settings { provider: string; model: string; ollama_url: string; api_key_set: boolean; github_token_set?: boolean; bitbucket_token_set?: boolean }
 
 export function applyTheme(theme = localStorage.getItem("theme") ?? "system"): void {
   if (theme === "system") document.documentElement.removeAttribute("data-theme");
@@ -97,10 +97,51 @@ function mountModel(form: HTMLElement, s: Settings): void {
   });
 }
 
+const HOSTS = { github: "GitHub", bitbucket: "Bitbucket Cloud" };
+type Host = keyof typeof HOSTS;
+
+/** Tokens to read review comments. A saved token is never shown. */
+function mountTokens(card: HTMLElement, s: Settings): void {
+  card.innerHTML = `<h2>Review comments</h2><p class="muted">Optional. With a token, ragpack can read the review comments of a person
+      you study on the People tab of a pack. A token that can only read is enough. It is stored in Windows Credential Manager, never in a file.</p>
+    ${Object.entries(HOSTS).map(([id, name]) => `<form class="field" data-host="${id}"><label for="token-${id}">${name} token</label>
+      <div class="row"><input type="password" id="token-${id}" autocomplete="off"><button type="submit" aria-label="Save ${name} token">Save</button>
+      <button type="button" class="danger" aria-label="Remove ${name} token">Remove</button></div><div data-msg></div></form>`).join("")}`;
+  card.querySelectorAll<HTMLFormElement>("form").forEach((form) => {
+    const host = form.dataset.host as Host;
+    const input = form.querySelector("input")!;
+    const remove = form.querySelector<HTMLButtonElement>(".danger")!;
+    const msg = form.querySelector<HTMLElement>("[data-msg]")!;
+    const draw = (saved: boolean) => {
+      input.value = "";
+      input.placeholder = saved ? "A token is saved" : "Paste a token";
+      remove.hidden = !saved;
+    };
+    const act = async (args: string[], done: string, token?: string) => {
+      msg.innerHTML = "";
+      try {
+        draw((await run<{ set: boolean }>(["settings", ...args, host], token)).set);
+        msg.innerHTML = `<p>${done}</p>`;
+        announce(`${HOSTS[host]} token: ${done}`);
+        input.focus();
+      } catch (e) {
+        msg.innerHTML = errorBox((e as Error).message);
+      }
+    };
+    draw(!!s[`${host}_token_set`]);
+    remove.addEventListener("click", () => act(["remove-token"], "Removed."));
+    form.addEventListener("submit", (e) => {
+      e.preventDefault();
+      if (input.value.trim()) void act(["set-token"], "Saved.", input.value.trim());
+    });
+  });
+}
+
 export async function renderSettings(main: HTMLElement): Promise<void> {
   const theme = localStorage.getItem("theme") ?? "system";
   main.innerHTML = `<div class="page-head"><div><h1>Settings</h1></div></div>
     <div class="stack"><form class="card" id="model-form"><div class="skeleton"></div></form>
+    <div class="card" id="tokens" hidden></div>
     <div class="card"><h2>Appearance</h2><div class="field"><label for="theme">Theme</label>
       <select id="theme">${["system", "light", "dark"].map((t) =>
         `<option value="${t}" ${theme === t ? "selected" : ""}>${t[0].toUpperCase() + t.slice(1)}</option>`).join("")}</select></div></div>
@@ -113,7 +154,11 @@ export async function renderSettings(main: HTMLElement): Promise<void> {
   const form = main.querySelector<HTMLElement>("#model-form")!;
   mountStorage(main.querySelector<HTMLElement>("#storage")!);
   try {
-    mountModel(form, await run<Settings>(["settings"]));
+    const settings = await run<Settings>(["settings"]);
+    mountModel(form, settings);
+    const tokens = main.querySelector<HTMLElement>("#tokens")!;
+    mountTokens(tokens, settings);
+    tokens.hidden = false;
   } catch (e) {
     form.innerHTML = `<h2>Own model</h2>${errorBox((e as Error).message)}`;
   }

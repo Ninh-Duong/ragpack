@@ -143,9 +143,9 @@ async function finish(r: WriteRun, code: number): Promise<void> {
 }
 
 /** One argument each, so that an empty value or one that starts with a dash stays a value. */
-function choiceArgs(sel: Selection): string[] {
+export function choiceArgs(sel: Selection): string[] {
   const agent = sel.writer.id === "claude-code"
-    ? [["--agent-profile", sel.profile], ["--agent-model", sel.model], ["--effort", sel.effort]] : [];
+    ? [["--agent-profile", sel.profile], ["--agent-model", sel.model], ["--effort", sel.effort], ["--light-model", sel.light]] : [];
   return ["--writer", sel.writer.id, ...agent.filter(([, value]) => value !== undefined).map(([name, value]) => `${name}=${value}`),
     ...(sel.docs?.length ? [`--docs=${sel.docs.join(",")}`] : [])];
 }
@@ -221,7 +221,7 @@ export function shortTitle(r: WriteRun): string {
   return `${{ scan: "Scanning", write: "Writing", index: "Indexing" }[r.phase]} ${r.percent}%`;
 }
 
-function clock(ms: number): string {
+export function clock(ms: number): string {
   const s = Math.max(0, Math.round(ms / 1000));
   const two = (n: number) => String(n).padStart(2, "0");
   return `${s >= 3600 ? `${Math.floor(s / 3600)}:${two(Math.floor(s / 60) % 60)}` : Math.floor(s / 60)}:${two(s % 60)}`;
