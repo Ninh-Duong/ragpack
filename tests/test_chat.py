@@ -130,6 +130,7 @@ LEDGER = [{"tool": "search", "arguments": {}, "titles": [], "sources": [["src/ap
     "The parts are:\n\n- `helper` doubles [src/app/util.py:1-2]\n- `Converter` [src/app/main.py:4]",
     "| Name | File |\n|---|---|\n| `helper` | [src/app/util.py:1] |",
     "See [src/app/main.py] for `main`.",
+    "**`Converter`** does it.\n\n" + GOOD,  # a summary of what the next sentence shows
     "Hàm `helper` nhân đôi giá trị [src/app/util.py:1-2].",
 ])
 def test_grounded_answers_pass(pack, text):

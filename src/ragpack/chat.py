@@ -113,14 +113,15 @@ class _Evidence:
             return ""
 
 
-def _check_unit(unit: str, evidence: _Evidence, found: bool) -> str | None:
-    """What is wrong with one statement, or None."""
+def _check_unit(unit: str, evidence: _Evidence, found: bool, everything: str) -> str | None:
+    """What is wrong with one statement, or None. `everything`: the text of all sources of the answer."""
     cites = [m[0][1:-1] for m in pk.CITATION.finditer(unit) if m[1] in evidence.counts or "/" in m[1] or m[2]]
     if problems := [p for c in cites if (p := evidence.problem(c))]:
         return "; ".join(problems)
     names = _names(unit)
-    if not cites:
-        return "no source is given" if names and found and not unit.rstrip("*_ ").endswith(":") else None
+    if not cites:  # a first or last sentence can sum up what the others show
+        new = found and not unit.rstrip("*_ ").endswith(":") and any(n.casefold() not in everything for n in names)
+        return "no source is given" if new else None
     text = "\n".join(map(evidence.text, cites))
     missing = [n for n in names if n.casefold() not in text]
     return f"not in the cited lines: {', '.join(missing)}" if missing and found else None
@@ -130,9 +131,10 @@ def check(text: str, ledger: list[dict], pack: Path, earlier: list[list] = (), f
     """Problems of an answer as [{"claim", "reason"}]. It compares names, not meaning. `earlier`: sources of the chat so far."""
     evidence = _Evidence(pack, [s for call in ledger for s in call["sources"]] + list(earlier))
     people = any(call["tool"] == "people" for call in ledger)
-    out = []
+    valid = {m[0][1:-1] for m in pk.CITATION.finditer(text) if not evidence.problem(m[0][1:-1])}
+    everything, out = "\n".join(map(evidence.text, valid)), []
     for unit in _units(text):
-        reason = _check_unit(unit, evidence, found)
+        reason = _check_unit(unit, evidence, found, everything)
         if reason and not (people and reason == "no source is given"):
             out.append({"claim": " ".join(unit.split())[:300], "reason": reason})
     if found and not people and not any(m[1] in evidence.counts for m in pk.CITATION.finditer(text)):

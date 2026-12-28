@@ -804,14 +804,19 @@ CHECKS = {  # name, provider, check
 }
 
 
+def provider(source_id: str) -> str:
+    """Who receives the text that is sent to a source."""
+    return CHECKS[source_id][1] or _ollama_provider()
+
+
 def _source(source_id: str) -> dict:
-    name, provider, check = CHECKS[source_id]
+    name, _, check = CHECKS[source_id]
     try:
         found = check()
     except Exception as e:  # noqa: BLE001 - one broken source must not hide the others
         known = isinstance(e, (WriterStopped, WriterFailed))
         found = {"state": "failed", "hint": str(e) if known else f"The check of {name} could not run. Try again."}
-    return {"id": source_id, "name": name, "provider": provider or _ollama_provider(), "hint": "", "note": "",
+    return {"id": source_id, "name": name, "provider": provider(source_id), "hint": "", "note": "",
             "profiles": [], "models": [], **found}
 
 
