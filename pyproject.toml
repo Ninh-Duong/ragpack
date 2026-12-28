@@ -1,6 +1,6 @@
 [project]
 name = "ragpack"
-version = "0.1.0"
+version = "0.2.0"
 description = "Scan a repository into a RAG Pack that AI agents can retrieve from."
 readme = "README.md"
 requires-python = ">=3.11"

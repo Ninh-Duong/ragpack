@@ -225,7 +225,7 @@ def test_error_messages_do_not_repeat_the_agent(fake):
     ("chatty", "TOTAL_LIMIT", "took longer"),
 ])
 def test_time_limits_end_the_whole_tree(fake, monkeypatch, mode, limit, message):
-    monkeypatch.setattr(writers, limit, 2.0)
+    monkeypatch.setattr(writers, limit, 6.0)  # time for two processes to start on a busy computer
     log = fake(mode)
     with pytest.raises(writers.WriterFailed, match=message):
         ask("p" * 200_000)  # not read by the fake: must not block either
