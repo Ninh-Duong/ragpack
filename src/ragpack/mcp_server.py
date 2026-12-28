@@ -214,3 +214,28 @@ WRITE_PENDING = """Build the RAG Pack of the repository at {repo}.
 
 def main() -> None:
     server.run("stdio")
+
+
+def chat_main(pack: str, ledger: str, people: bool = False) -> None:
+    """The server of one question of the chat: only the tools of chat_tools.Toolbox, tied to one pack."""
+    import anyio
+    from mcp import types
+    from mcp.server.lowlevel import Server
+    from mcp.server.stdio import stdio_server
+
+    from ragpack.chat_tools import Toolbox
+    toolbox = Toolbox(resolve_pack(pack), Path(ledger), people)
+
+    async def list_tools(_context, _params) -> types.ListToolsResult:
+        return types.ListToolsResult(tools=[types.Tool(**spec) for spec in toolbox.specs()])
+
+    async def call_tool(_context, params) -> types.CallToolResult:
+        text = await anyio.to_thread.run_sync(toolbox.call, params.name, params.arguments or {})
+        return types.CallToolResult(content=[types.TextContent(type="text", text=text)], is_error=text.startswith("error: "))
+
+    async def serve() -> None:
+        chat = Server("ragpack-chat", on_list_tools=list_tools, on_call_tool=call_tool)
+        async with stdio_server() as (read, write):
+            await chat.run(read, write, chat.create_initialization_options())
+
+    anyio.run(serve)

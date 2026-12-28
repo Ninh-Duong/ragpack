@@ -167,6 +167,9 @@ def cmd_scan(args):
     writer = _scan_writer(args)
     progress = Progress(_emit if args.progress else None, documents=writer[0] != "none", scan=True)
     s = scan(Path(args.repo), args.profile, args.out, stage, progress)
+    from ragpack.cli_chat import save_people
+    if problem := save_people(Path(args.repo), Path(s["pack"])):
+        s["skipped_checks"].append({"check": "people", "reason": problem})
     if writer[0] == "none" or _write_docs(args, s, writer, stage, progress):
         progress.finish()
     if args.progress:  # one JSON object per line, so the app can stream it
@@ -334,8 +337,12 @@ def cmd_version(args):
 
 
 def cmd_mcp(args):
-    from ragpack.mcp_server import main
-    main()
+    from ragpack import mcp_server
+    if args.chat:
+        if not args.ledger:
+            raise ValueError("--chat needs --ledger")
+        return mcp_server.chat_main(args.chat, args.ledger, args.people)
+    mcp_server.main()
 
 
 ENTRY_KEPT = "The repository list could not be changed, so the entry is still there. Remove it later: ragpack repos --remove"
@@ -394,6 +401,10 @@ def cmd_settings(args):
         r = settings.set_key(sys.stdin.readline())
     elif args.action == "remove-key":
         r = settings.remove_key()
+    elif args.action == "set-token":
+        r = settings.set_token(args.key, sys.stdin.readline())
+    elif args.action == "remove-token":
+        r = settings.remove_token(args.key)
     else:
         r = settings.load()
     _print(args, r, json.dumps(r, indent=1))
@@ -514,6 +525,10 @@ def cmd_delete(args):
         print("Nothing was deleted.")
         return 1
     r = storage.delete(pack)
+    if args.with_chats:
+        from ragpack import chat, people
+        chat.delete(pack)
+        people.delete(pack)
     kept = f"\nThe folder stays, because it holds other files: {', '.join(r['kept'][:5])}" if r.get("kept") else ""
     entry = f"\n{ENTRY_KEPT} <repository>" if r.get("entry_kept") else ""
     _print(args, r, f"Deleted {pack} ({_bytes(r['bytes'])} freed).{kept}{entry}")
@@ -548,9 +563,10 @@ def _desktop_commands(add) -> None:
         c = add(name, help=f"{name} the ragpack MCP server for an AI client")
         c.add_argument("client", choices=["claude-code", "claude-desktop", "codex", "antigravity"])
         c.set_defaults(func=cmd_connect)
-    st = add("settings", help="writer and own-model settings; set-key reads the key from stdin")
-    st.add_argument("action", nargs="?", choices=["show", "set", "set-key", "remove-key"], default="show")
-    st.add_argument("key", nargs="?")
+    st = add("settings", help="writer and own-model settings; set-key and set-token read the secret from stdin")
+    st.add_argument("action", nargs="?", default="show",
+                    choices=["show", "set", "set-key", "remove-key", "set-token", "remove-token"])
+    st.add_argument("key", nargs="?", help="for a token: github or bitbucket")
     st.add_argument("value", nargs="?")
     st.set_defaults(func=cmd_settings)
     sh = add("show", help="everything the app needs to display a pack")
@@ -582,6 +598,7 @@ def _storage_commands(add) -> None:
     d = add("delete", help="delete the data of a pack; the repository is not changed")
     d.add_argument("pack")
     d.add_argument("--yes", action="store_true", help="do not ask; needed with --json or without a terminal")
+    d.add_argument("--with-chats", action="store_true", help="also its chats and the data about people")
     d.set_defaults(func=cmd_delete)
 
 
@@ -641,6 +658,7 @@ def _write_commands(add, sub) -> None:
 
 
 def parser() -> argparse.ArgumentParser:
+    from ragpack import cli_chat
     p = argparse.ArgumentParser(prog="ragpack", description="Scan a repository into a RAG Pack.")
     p.add_argument("--version", action="version", version=__version__)
     common = argparse.ArgumentParser(add_help=False)
@@ -672,12 +690,18 @@ def parser() -> argparse.ArgumentParser:
     c.add_argument("pack")
     c.add_argument("--exit-code", action="store_true", help="exit 1 when documents are stale or citations broken")
     c.set_defaults(func=cmd_check)
-    for name, func in (("profiles", cmd_profiles), ("mcp", cmd_mcp),
+    m = add("mcp", help="MCP server for AI clients")
+    m.add_argument("--chat", metavar="PACK", help="only the read-only tools of the chat, for this pack")
+    m.add_argument("--ledger", metavar="FILE", help="with --chat: where every tool call is noted")
+    m.add_argument("--people", action="store_true", help="with --chat: also who changed which module")
+    m.set_defaults(func=cmd_mcp)
+    for name, func in (("profiles", cmd_profiles),
                        ("clients", cmd_clients), ("writers", cmd_writers), ("version", cmd_version)):
         add(name).set_defaults(func=func)
     _agent_commands(add)
     _desktop_commands(add)
     _storage_commands(add)
+    cli_chat.register(add, _writer_flags)
     return p
 
 

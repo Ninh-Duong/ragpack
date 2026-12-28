@@ -142,12 +142,12 @@ def test_bitbucket_pages_and_filter(server):
 
 # ---------- account and errors ----------
 
-def test_me(server):
-    server.routes["/user"] = lambda q: (200, {}, {"login": "ada", "account_id": "1:ada", "uuid": "{u}"})
-    assert reviews.me(GITHUB, TOKEN + "\n") == "ada" and reviews.me(BITBUCKET, TOKEN) == "1:ada"
-    server.routes["/user"] = lambda q: (200, {}, [])
-    with pytest.raises(ReviewError, match="did not name"):
-        reviews.me(GITHUB, TOKEN)
+def test_author_of_a_commit(server):
+    server.routes["/repos/example/demo/commits/abc"] = lambda q: (200, {}, {"author": {"login": "ada"}})
+    server.routes["/repositories/example/demo/commit/abc"] = lambda q: (200, {}, {"author": {"user": {"account_id": "1:ada"}}})
+    assert reviews.author(GITHUB, "abc", TOKEN + "\n") == "ada" and reviews.author(BITBUCKET, "abc", TOKEN) == "1:ada"
+    server.routes["/repos/example/demo/commits/abc"] = lambda q: (200, {}, {"author": None})
+    assert reviews.author(GITHUB, "abc", TOKEN) is None and reviews.author(GITHUB, None, TOKEN) is None
 
 
 @pytest.mark.parametrize("host", [GITHUB, BITBUCKET])

@@ -202,7 +202,9 @@ def info(pack: Path) -> dict:
     return {"pack": str(pack), "repo": name, "bytes": size,
             "documents": {} if unfinished or not manifest else dict(Counter(d["status"] for d in manifest["documents"])),
             "listed": any(registry.same_path(e["pack"], pack) for e in registry.load()),
-            "unfinished": unfinished, "outside": not inside, "damaged": manifest is None and not unfinished}
+            "unfinished": unfinished, "outside": not inside, "damaged": manifest is None and not unfinished,
+            **{kind: sum(1 for _ in (data_dir() / kind / pack.name).glob(pattern))  # kept outside the pack
+               for kind, pattern in (("chats", "*.json"), ("people", "*/study.json"))}}
 
 
 def overview() -> dict:

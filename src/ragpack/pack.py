@@ -28,7 +28,8 @@ BRIEFS = {
     "module": "Purpose of module {name}, its main files and symbols, how other modules use it. "
               "Include a Mermaid diagram. Files: {files}",
 }
-CITATION = re.compile(r"\[([^\[\]\s:]+)(?::(\d+)(?:-(\d+))?)?\](?!\()")
+# A path with spaces counts only when it ends like a file: brackets around words are prose.
+CITATION = re.compile(r"\[([^\[\]\s:]+|[^\[\]\s:][^\[\]\n:]*\.[A-Za-z]\w*)(?::(\d+)(?:-(\d+))?)?\](?!\()")
 FILE_EXTENSION = re.compile(r"\.[A-Za-z][A-Za-z0-9]*$")
 MERMAID = re.compile(r"^[ \t]*```[ \t]*mermaid[ \t\r]*$.*?(?:^[ \t]*```|\Z)", re.I | re.M | re.S)
 INFERRED = "*(inferred)*"
@@ -102,7 +103,7 @@ def check_citations(body: str, line_counts: dict[str, int]) -> tuple[str, list[s
     for m in CITATION.finditer(without_diagrams(body)):
         path, start, end = m.group(1), m.group(2), m.group(3) or m.group(2)
         if path not in line_counts:
-            if "/" in path or FILE_EXTENSION.search(path):  # skip version-like text such as [3.11]
+            if (start or " " not in path) and ("/" in path or FILE_EXTENSION.search(path)):  # not [3.11]
                 errors.append(f"{m.group(0)}: file not in the scanned repository")
             continue
         if start and not (1 <= int(start) <= int(end) <= line_counts[path]):
