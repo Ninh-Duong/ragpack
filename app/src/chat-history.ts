@@ -3,7 +3,7 @@ import { activeQuestion, Chat, openChat, showQuestion, Turn } from "./chat";
 import { run } from "./sidecar";
 import { announce, confirmDialog, errorBox, esc } from "./ui";
 
-interface Summary { id: string; title: string; updated_at: string; turns: number; source: string; model: string; effort: string | null }
+interface Summary { id: string; title: string; updated_at: string; turns: number; source: string; profile?: string; model: string; effort: string | null }
 export interface History { load: () => Promise<Summary[]> }
 
 const reason = (e: unknown) => (e instanceof Error ? e.message : String(e));

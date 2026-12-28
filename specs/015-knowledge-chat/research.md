@@ -40,6 +40,18 @@ Measured on a private SQL repository, about 2,400 files, 97% of them SQL. Only n
 
 The code index of this repository has 8,528 chunks (12 MB), is written in 5 s and loads in 3 s.
 
+## Search (T4), 2026-12-28
+
+Measured on the same repository, whole pack, without a model. A question counts when a right source is among the first 10 files.
+
+| Questions | Right source found |
+|---|---|
+| 24 questions, also used to tune the search | 22 |
+| 11 questions written afterwards, never used for tuning | 11 |
+| Together | 33 of 35, 94% (SC-001 asks for 90%) |
+
+The first version found 16 of 24: a file card had two votes and the code one, so votes are now counted per file. A search takes 0.07 s, the first one of a process 1.8 s.
+
 ## Codex and Ollama
 
 Not installed on this computer, so they are tested against fakes only.
