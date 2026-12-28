@@ -88,7 +88,8 @@ def _pending_docs(repo, n=8):
         (repo / name / "a.py").write_text("X = 1\n", encoding="utf-8")
     pk.scan(repo, "quick")
     pack = pack_dir_for(repo)
-    ids = [d["id"] for d in pk.load_manifest(pack)["documents"] if d["status"] == "pending"]
+    ids = [d["id"] for d in pk.load_manifest(pack)["documents"] if d["status"] == "pending"
+           and d["id"] != "concepts"]  # its body is JSON
     assert len(ids) >= n
     return pack, ids[:n]
 

@@ -1,5 +1,7 @@
 import json
 
+from test_write_run import CONCEPTS
+
 from ragpack import cli, llm
 from ragpack import pack as pk
 from ragpack.paths import pack_dir_for
@@ -13,6 +15,8 @@ def test_generate_writes_docs_with_retry(sample_repo, monkeypatch):
     def fake_complete(prompt, provider, model=None, **kw):
         calls.append(prompt)
         assert "AKIA" not in prompt  # secrets redacted before reaching a model
+        if 'Write the "concepts"' in prompt and "invalid citations" in prompt:
+            return CONCEPTS
         if "invalid citations" in prompt or len(calls) > 1:
             return "## About\n\nIt runs with make [Makefile:4-5]."
         return "Wrong [Makefile:1-999]."
@@ -122,6 +126,8 @@ def _generate_with_stop(sample_repo, monkeypatch, stop_reason):
     def reply(kw):
         if 'Write the "overview" document' in kw["messages"][0]["content"]:
             return stop_reason, "partial"
+        if 'Write the "concepts"' in kw["messages"][0]["content"]:
+            return "end_turn", CONCEPTS
         return "end_turn", "## About\n\nIt runs with make [Makefile:4-5]."
 
     calls = _fake_anthropic(monkeypatch, reply)
@@ -191,7 +197,7 @@ def _own_model(monkeypatch, fail: Exception | None = None):
         calls.append((provider, model, kw.get("ollama_url")))
         if fail:
             raise fail
-        return "## About\n\nIt runs with make [Makefile:4-5]."
+        return CONCEPTS if 'Write the "concepts"' in prompt else "## About\n\nIt runs with make [Makefile:4-5]."
 
     monkeypatch.setattr(llm, "complete", fake_complete)
     return calls

@@ -18,15 +18,19 @@ from ragpack.codemap import NO_CONTENT, module_names, module_of
 from ragpack.pack import (
     MAX_READ_LINES,
     SCAN_DOCS,
+    doc_path,
     line_counts,
     load_json,
     load_manifest,
     module_doc_id,
+    read_document,
     read_file,
     repo_root,
     run_lock,
     steered_brief,
+    without_diagrams,
     write_doc,
+    write_stage,
 )
 from ragpack.progress import Progress
 
@@ -38,23 +42,28 @@ AGENT_CONTEXT_CHARS = 400_000  # Claude Code takes large prompts; big modules ar
 AGENT_FILE_CHARS = 40_000
 AGENT_WORKERS = 3
 MAX_NAMED_FILES = 100
+SUMMARIES_CHARS = 20_000  # of all module documents in the prompt of a document that sums them up
+SUMMARY_CHARS = 2_000
 SIDE_FOLDERS = {"test", "tests", "doc", "docs", "spec", "specs"}  # their modules are not written by default
 
 WRITE_PROMPT = """You are documenting a software repository for AI agents that will work on it.
 Write the "{doc_id}" document. Brief: {brief}
 
 Rules:
-- Markdown. Use "## " section headings. Do not repeat the title.
-- After every factual sentence or list item, cite its source as [path:start-end] using the line
-  numbers shown below, or [path] for a whole file. Only cite files shown below.
+{rules}
 - If something cannot be supported by the files, say so briefly instead of guessing.
-- If files are listed as left out or shown in part, say briefly what the document does not cover.
 - Output only the document body.
 
 Code map (modules): {modules}
 
 Files (line-numbered, secrets redacted):
 {files}"""
+
+MARKDOWN_RULES = """- Markdown. Use "## " section headings. Do not repeat the title.
+- After every factual sentence or list item, cite its source as [path:start-end] using the line
+  numbers shown below, or [path] for a whole file. Only cite files shown below.
+- If files are listed as left out or shown in part, say briefly what the document does not cover."""
+CONCEPT_RULES = """- Only name files shown below, as path:start-end with the line numbers shown."""
 
 FIX_PROMPT = """These citations or diagrams in your document are not valid:
 {errors}
@@ -128,7 +137,8 @@ def _relevant_files(doc_id: str, cmap: dict) -> list[str]:
         picked = [f for f in files if module_doc_id(module_of(f["path"], names)) == doc_id]
         return [f["path"] for f in sorted(picked, key=lambda f: order.get(f["path"], 0))]
     want = {"overview": ("docs", "entry"), "architecture": ("entry", "source"),
-            "usage": ("entry", "docs", "source"), "ops": ("config", "build", "docs")}.get(doc_id, ("entry", "docs", "source"))
+            "usage": ("entry", "docs", "source"), "ops": ("config", "build", "docs"),
+            "concepts": ("entry", "source"), "conventions": ("config", "build", "docs")}.get(doc_id, ("entry", "docs", "source"))
     picked = [f for f in files if ("entry" in want and f["entry_point"]) or f["role"] in want]
     picked.sort(key=lambda f: (not f["path"].lower().startswith("readme"), not f["entry_point"],
                                order.get(f["path"], 0)))
@@ -168,12 +178,28 @@ def _context(pack: Path, paths: list[str], total: int = CONTEXT_CHARS, per_file:
             + _named("Files left out for lack of space (do not cite them)", left_out))
 
 
+def _summaries(pack: Path, doc_id: str) -> str:
+    """The start of every written module document, for the documents that sum them up; the more there are, the shorter."""
+    if doc_id not in ("overview", "architecture"):
+        return ""
+    ids = [d["id"] for d in load_manifest(pack)["documents"]
+           if d["id"].startswith("modules/") and d["status"] == "written" and doc_path(pack, d["id"]).is_file()]
+    parts, room = [], min(SUMMARY_CHARS, SUMMARIES_CHARS // max(len(ids), 1))
+    for module in ids:
+        text = without_diagrams(read_document(doc_path(pack, module))[1]).strip()
+        parts.append(f"{module}:\n{text if len(text) <= room else text[:room].rsplit(maxsplit=1)[0]}")  # no half citation
+    return ("\n\nModule documents, already checked; you may also cite the sources they cite:\n\n" + "\n\n".join(parts)
+            if parts else "")
+
+
 # ---------- choice of documents ----------
 
 def _prompt(pack: Path, cmap: dict, doc_id: str, files: str) -> str:
     modules = ", ".join(f"{m['name']} ({m['files']} files)" for m in cmap["modules"])
     files += _named("Generated and data files, content not included (do not cite them)", _without_content(doc_id, cmap))
-    return WRITE_PROMPT.format(doc_id=doc_id, brief=steered_brief(doc_id, cmap, pack), modules=modules, files=files)
+    files += _summaries(pack, doc_id)
+    rules = CONCEPT_RULES if doc_id == "concepts" else MARKDOWN_RULES
+    return WRITE_PROMPT.format(doc_id=doc_id, rules=rules, brief=steered_brief(doc_id, cmap, pack), modules=modules, files=files)
 
 
 def _estimate(pack: Path, cmap: dict, doc_id: str) -> int:
@@ -283,13 +309,14 @@ def _write_one(pack: Path, cmap: dict, doc_id: str, provider: str, model: str | 
     step("preparing", len(re.findall(r"(?m)^### ", files)), len(paths))  # lines of a file start with their number
     save = partial(write_doc, pack, doc_id, doc_id.split("/")[-1].replace("-", " ").capitalize())
     if provider == CLAUDE_CODE:
-        result = _by_agent(prompt, save, step, choice or writers.choice(CLAUDE_CODE))
+        result = _by_agent(prompt, save, step, choice)
     else:
         result = _by_model(prompt, save, step, provider, model, kw)
     if result["ok"]:
         return {**result, "status": "written"}
     count = len(result["citation_errors"])  # the errors quote the answer, so the message only counts them
-    return {**result, "status": "failed", "error": f"{count} invalid citations or diagrams after a second try"}
+    error = "no valid list of concepts" if doc_id == "concepts" else f"{count} invalid citations or diagrams"
+    return {**result, "status": "failed", "error": f"{error} after a second try"}
 
 
 def reason(e: Exception) -> str:
@@ -342,12 +369,14 @@ class _Run:
         return [self.results[doc_id] for doc_id in self.ids]
 
     def write_all(self, write, workers: int) -> list[dict]:
-        """Call write(doc_id) for each document, `workers` at a time, until one of them stops the run."""
-        queue, active, stopped = deque(self.ids), {}, None
+        """Call write(doc_id) for each document, `workers` at a time and one stage after the other, until one of them
+        stops the run."""
+        queue, active, stopped = deque(sorted(self.ids, key=write_stage)), {}, None
         pool = ThreadPoolExecutor(workers)
         try:
             while active or (queue and not stopped):
-                while queue and not stopped and len(active) < workers:
+                while queue and not stopped and len(active) < workers and all(
+                        write_stage(running) == write_stage(queue[0]) for running in active.values()):
                     doc_id = queue.popleft()
                     self.event(doc_id, "running")
                     active[pool.submit(write, doc_id)] = doc_id
@@ -366,19 +395,30 @@ def skip_all(doc_ids: list[str], why: str, on_event=None, progress: Progress | N
 
 
 def generate(pack: Path, provider: str, model: str | None = None, on_event=None, docs: list[str] | None = None,
-             choice: writers.Choice | None = None, progress: Progress | None = None, **kw) -> list[dict]:
+             choice: writers.Choice | None = None, progress: Progress | None = None, light_model: str | None = None,
+             **kw) -> list[dict]:
     """Write documents with Claude Code ("claude-code") or an own model; one run per pack. Errors stay per document.
 
     `docs` are the ids to write, also ones already written; None means every pending or stale document. `choice` is
     the account, model and effort of the agent; None means its saved defaults. on_event gets one dict per document
-    change, always from the calling thread; `progress` is told every step from the thread that takes it."""
+    change, always from the calling thread; `progress` is told every step from the thread that takes it. `light_model`
+    writes the module documents, with the same account and effort; without it `model` or `choice` writes everything."""
     if provider != CLAUDE_CODE and provider not in DEFAULT_MODELS:
         raise ValueError(f"unknown provider {provider!r}")
+    if provider == CLAUDE_CODE:
+        choice = choice or writers.choice(CLAUDE_CODE)
+    main = light = (model, choice)
+    if light_model:
+        light = (light_model, choice and writers.choice(CLAUDE_CODE, choice.profile, light_model, choice.effort))
+
+    def write(doc_id: str) -> dict:
+        used, agent = light if doc_id.startswith("modules/") else main
+        return _write_one(pack, cmap, doc_id, provider, used, kw, agent, run.progress)
+
     with run_lock(pack):
         cmap = load_json(pack, "codemap.json")
         run = _Run(_to_write(pack, docs), on_event, progress)
-        return run.write_all(lambda doc_id: _write_one(pack, cmap, doc_id, provider, model, kw, choice, run.progress),
-                             AGENT_WORKERS if provider == CLAUDE_CODE else 1)
+        return run.write_all(write, AGENT_WORKERS if provider == CLAUDE_CODE else 1)
 
 
 QUESTION_PROMPT = """Write {n} questions a developer new to this repository would ask, each answerable

@@ -10,7 +10,7 @@ findings.json     security findings (never secret values)
 findings.sarif    the same findings as SARIF 2.1.0 (no snippets)
 sbom.cdx.json     CycloneDX 1.5 SBOM from osv-scanner (absent when skipped)
 steering.json     parsed, redacted ragpack.toml and its warnings (absent when there is neither)
-docs/             overview, architecture, usage, ops, security, tree, modules/<name>, pages/<id>
+docs/             overview, concepts, architecture, usage, ops, conventions, security, tree, modules/<name>, pages/<id>
 chunks.jsonl      one retrievable chunk per line
 code.jsonl        local only: the code itself in chunks, one line per file (never copied or written back)
 vectors.npy       embeddings, row i = line i of chunks.jsonl; a zero row has no vector yet (absent without the model)
@@ -82,7 +82,7 @@ A module is a top-level folder, or the folder below `src`, `lib`, `packages` and
 
 ## Versions
 
-- **1.7**: large folders split into modules, SQL symbols and references, `inferred_imports`, UTF-16 files with a byte order mark, addresses and phone numbers masked, `code.jsonl` (feature 015). Older packs still load; a chat finds their documents and file cards, but no code until the next scan.
+- **1.7**: large folders split into modules, SQL symbols and references, `inferred_imports`, UTF-16 files with a byte order mark, addresses and phone numbers masked, `code.jsonl`, the documents `concepts` and `conventions` ([concepts.md](concepts.md)), pending in an older pack after its next scan (feature 015). Older packs still load; a chat finds their documents and file cards, but no code until the next scan.
 - **1.6**: roles `generated` and `data`, `has_tests` also from tests elsewhere, `osv_key` in the manifest (what the last osv-scanner result depends on), `embedding_model` names the INT8 copy of the model, `steering.json` only when needed, one sentence per document in `llms.txt`, `llms-full.txt` without `tree` and `security`, no heading-only chunks (feature 014); `tokens` in the `writer` of a document (feature 013). Older packs still load and are rescanned in full; until then their vectors, made by another copy of the model, are not used and search is by keyword.
 - **1.3**: code-map `import_names` and `imports` on files, `depends_on` on modules, dependency sections in `tree.md` (feature 008); `anchors` in document frontmatter and manifest entries, `stale_citations` in manifest entries, per-range staleness and re-anchoring on rescan (feature 007). 1.0 to 1.2 packs still load (a file without `imports` has no edges) and are rescanned in full; their documents keep file-level staleness until rewritten.
 - **1.5**: new redaction rules ([security.md](security.md#values-that-cannot-be-secrets)); `test_file` on findings in test files, with severity `low` for the general rules; every package in `sbom.cdx.json` (feature 010). Older packs still load, keep their findings until the next scan and are then rescanned in full; their documents stay fresh ([freshness.md](freshness.md#packs-from-an-older-format)).
