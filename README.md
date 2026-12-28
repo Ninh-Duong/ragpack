@@ -28,6 +28,16 @@ uv run ragpack copy path/to/repo path/to/folder --docs-only  # Markdown files to
 uv run ragpack delete path/to/repo
 ```
 
+## Ask questions
+
+```sh
+uv run ragpack sources                                      # which models can answer
+uv run ragpack chat path/to/repo "where is the login checked?" --source claude-code
+uv run ragpack person list path/to/repo                     # who knows which module
+```
+
+The model looks things up with ragpack's read-only tools, and ragpack checks the sources of its answer. See [docs/chat.md](docs/chat.md).
+
 ## Connect an AI agent (MCP)
 
 Add this server to your MCP client, then ask the agent to scan the repository and write the pending documents:
@@ -38,4 +48,4 @@ Add this server to your MCP client, then ask the agent to scan the repository an
 
 ## Documentation
 
-See [docs/](docs/): architecture, pack format, freshness and `ragpack check`, MCP tools, scan profiles, security, retrieval, evaluation, write-back, `ragpack.toml` steering, desktop app, installer, development.
+See [docs/](docs/): architecture, pack format, freshness and `ragpack check`, MCP tools, scan profiles, security, retrieval, evaluation, write-back, chat and its sources, people, `ragpack.toml` steering, desktop app, installer, development.

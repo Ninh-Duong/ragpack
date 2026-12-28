@@ -45,3 +45,23 @@ The check compares names of files, functions and tables. It does not find every 
 - Your question, the earlier turns of the chat and the parts of the pack that the model reads go to the provider named below the question box. Secrets, e-mail addresses and phone numbers are removed first. Ollama on your own computer sends nothing out, except for its cloud models.
 - Chats are stored in the data folder of ragpack on your computer, outside the pack and the repository.
 - **Use data about people** lets the model see who changed which module. It is off in every new chat, and off again when you leave the screen.
+
+## How an answer is made
+
+1. The model gets the question, the last 6 turns, and the names of the modules and documents.
+2. It searches with ragpack's tools ([retrieval.md](retrieval.md#search-for-the-chat)), and may look up who uses a name, read a document or read lines. One question may use 24 calls.
+3. ragpack checks the answer: each source exists, a tool returned those lines in this chat, and names of tables, functions and files in a statement occur in its sources. The model corrects the answer once; what is left is marked.
+4. An answer without any look into the repository is refused.
+
+Sources and what they receive: [sources.md](sources.md).
+
+## From a terminal
+
+```sh
+ragpack chat <repo or pack> "<question>" --source claude-code --model sonnet --effort low
+ragpack chat <repo or pack> "<question>" --source ollama --model <name> --chat <id>   # go on with a chat
+ragpack chats <repo or pack>                                  # --show, --rate, --delete ID, --delete-all
+ragpack chat <repo or pack> --eval --questions <file> --source claude-code
+```
+
+`--eval` asks the questions of answers marked wrong, and those of a JSON file, again. The file is a list of `{"question": "...", "evidence": ["path"], "trap": false}`; a trap is a question the repository cannot answer. The report counts right sources, confirmed claims and recognised traps. Nothing of it is added to the history.

@@ -10,9 +10,10 @@ When the app starts it checks ragpack and the AI agents, without sending a promp
 |---|---|
 | Repositories | See every scanned repository with status (Up to date, Changed, Missing), last scan and profile; Open, Rescan, Remove, Locate. Locate gives the pack, with its documents, to the new folder of a moved repository; a folder without the scanned commit, or one that already has a pack, is refused (`ragpack repos --move OLD NEW`). Remove asks whether to keep or delete the data. Refreshes every 30 seconds. |
 | New scan | Pick a folder, a scan profile (limits and time budget shown) and who writes the documents: agent, account profile, model, effort and the documents. Then press Start scan once. Follow the percentage and the process log, cancel, read the result and open its folder. |
-| Pack | Tabs for Documents (Markdown with Mermaid diagrams; inferred statements marked; citations and links to scanned files open the file, web links open in the browser, any other link does nothing, and raw HTML is shown as text), Folder tree, Findings (grouped by file), Evaluation. **Write documents (n)** asks who writes, then writes what is unwritten or stale. **Rewrite** writes one document again; its current text stays until the new one passed its checks. **Save a copy** saves the pack elsewhere. |
+| Pack | Tabs for Documents (Markdown with Mermaid diagrams; inferred statements marked; citations and links to scanned files open the file, web links open in the browser, any other link does nothing, and raw HTML is shown as text), Folder tree, Findings (grouped by file), Evaluation, and People: who knows which module, and the handover of a person you pick ([people.md](people.md)). **Write documents (n)** asks who writes, then writes what is unwritten or stale. **Rewrite** writes one document again; its current text stays until the new one passed its checks. **Save a copy** saves the pack elsewhere. |
+| Chat | Ask questions about a scanned repository. Choose the source, the model and the effort; every claim of an answer opens its file ([chat.md](chat.md)). |
 | AI Agents | Save the default agent and its account profile, model and effort; see the error log of a failed check. Optional: connect or disconnect ragpack for Claude Code, Claude Desktop, Codex and Antigravity. |
-| Settings | Optional own model (Claude API key or local Ollama), storage, and theme (kept by the app itself, not in `settings.json`). |
+| Settings | Optional own model (Claude API key or local Ollama), tokens to read review comments, storage, and theme (kept by the app itself, not in `settings.json`). |
 
 ## Connecting agents
 
@@ -49,6 +50,7 @@ A scan finds files, symbols and findings by itself. Explanations need an AI, and
 
 - **Account profile**: a Claude Code folder with one account, such as `.claude` or `.claude-work`. ragpack finds those in your home folder and accepts any other folder. It only tests whether the sign-in file exists and never reads it. With a chosen profile, API keys and cloud settings in the environment are not used. "Default account" leaves the environment as it is.
 - **Model and effort**: as listed by Claude Code, or a typed model name. Without saved defaults: the default model and effort `low`.
+- **Light model**: a second, cheaper model for the module documents. The chosen model writes everything else. Without one, one model writes all.
 - **Remaining usage** is read from Claude Code without a model request, when you select a profile or press Refresh. It says "Unknown" when Claude Code does not report it; older versions cannot. It never blocks a start.
 - **Documents**: tick what you need. Pages for tests, docs, specs and hidden folders are off at first. The input tokens shown are an estimate; the result shows the tokens used.
 
@@ -92,14 +94,14 @@ From a terminal:
 ragpack storage                             # data folder, packs and sizes
 ragpack open-folder <repo or pack>
 ragpack copy <repo or pack> <folder>        # add --docs-only for the documents
-ragpack delete <repo or pack>               # asks first; --yes in scripts
+ragpack delete <repo or pack>               # asks first; --yes in scripts, --with-chats also for chats and people
 ```
 
 Agents connected through MCP cannot delete packs.
 
 ## Secrets
 
-The Claude API key is stored in Windows Credential Manager (service `ragpack`). `settings.json` only records that a key is set; the app shows its last four characters.
+The Claude API key and the tokens for GitHub and Bitbucket are stored in Windows Credential Manager (service `ragpack`). `settings.json` only records that they are set; the app shows the last four characters of the key.
 
 ## Keyboard and accessibility
 

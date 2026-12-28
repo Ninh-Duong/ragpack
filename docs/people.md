@@ -29,12 +29,12 @@ Claims cite `[commit/<id>]` or `[review/<id>]`. A line without evidence is marke
 
 ## Review comments and tokens
 
-Comments are read only when you ask, from GitHub or Bitbucket Cloud, whichever `origin` points to. Other hosts are not supported. Save a token with `ragpack settings set-token github` or `bitbucket`; it is read from standard input and kept in the credential store of the system.
+Comments are read only when you ask, from GitHub or Bitbucket Cloud, whichever `origin` points to. The host names the account of the person as the author of their newest pushed commit. If it knows none, give the account with `--login`: the login on GitHub, the account id on Bitbucket. Other hosts are not supported. Save a token with `ragpack settings set-token github` or `bitbucket`; it is read from standard input and kept in the credential store of the system.
 
 | Host | Token | Access |
 |---|---|---|
-| GitHub | fine-grained token for the repository | Pull requests: read |
-| Bitbucket Cloud | API token (app passwords are being removed) | `read:pullrequest:bitbucket`, `read:user:bitbucket` |
+| GitHub | fine-grained token for the repository | Pull requests: read, Contents: read |
+| Bitbucket Cloud | API token (app passwords are being removed) | `read:pullrequest:bitbucket`, `read:repository:bitbucket` |
 
 At most 500 comments on lines of code are read, the newest first, with at most 300 requests. Bitbucket needs one request for each pull request, so in a busy repository older comments can be missing.
 
