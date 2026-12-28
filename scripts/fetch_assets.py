@@ -8,7 +8,9 @@ Pinned versions below; update them deliberately.
 import argparse
 import io
 import platform
+import shutil
 import sys
+import tempfile
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -75,12 +77,52 @@ def semgrep_rules() -> None:
         (target / f"{ruleset.replace('/', '-')}.yml").write_bytes(fetch(f"https://semgrep.dev/c/{ruleset}"))
 
 
-def model() -> None:
-    from fastembed import TextEmbedding
+def _as_fp32(source: Path, target: Path) -> None:
+    """The published model has FP16 weights, which onnxruntime cannot quantize."""
+    import onnx
+    from onnx import TensorProto, numpy_helper
 
-    from ragpack.index import EMBED_MODEL
-    TextEmbedding(EMBED_MODEL, cache_dir=str(ASSETS / "models"))
-    print(f"  model {EMBED_MODEL} cached")
+    def convert(tensor) -> None:
+        if tensor.data_type == TensorProto.FLOAT16:
+            tensor.CopyFrom(numpy_helper.from_array(numpy_helper.to_array(tensor).astype("float32"), tensor.name))
+
+    m = onnx.load(str(source))
+    for tensor in m.graph.initializer:
+        convert(tensor)
+    for node in m.graph.node:
+        for a in node.attribute:
+            if node.op_type == "Cast" and a.name == "to" and a.i == TensorProto.FLOAT16:
+                a.i = TensorProto.FLOAT
+            elif a.type == onnx.AttributeProto.TENSOR:
+                convert(a.t)
+    for value in [*m.graph.input, *m.graph.output]:
+        if value.type.tensor_type.elem_type == TensorProto.FLOAT16:
+            value.type.tensor_type.elem_type = TensorProto.FLOAT
+    del m.graph.value_info[:]
+    onnx.save(m, str(target))
+
+
+def model() -> None:
+    """INT8 copy of the embedding model: about twice as fast on a CPU, with the same search quality."""
+    from fastembed import TextEmbedding
+    from onnx import TensorProto
+    from onnxruntime.quantization import QuantType, quantize_dynamic
+
+    from ragpack.index import EMBED_MODEL, MODEL_FOLDER
+    target = ASSETS / "models" / MODEL_FOLDER
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        TextEmbedding(EMBED_MODEL, cache_dir=tmp)
+        source = next(Path(tmp).rglob("model_optimized.onnx"))
+        made = Path(tmp) / "int8"
+        shutil.copytree(source.parent, made, ignore=shutil.ignore_patterns("*.onnx"))
+        _as_fp32(source, Path(tmp) / "fp32.onnx")
+        quantize_dynamic(Path(tmp) / "fp32.onnx", made / source.name, weight_type=QuantType.QInt8,
+                         extra_options={"DefaultTensorType": TensorProto.FLOAT})
+        list(TextEmbedding(EMBED_MODEL, specific_model_path=str(made), cache_dir=tmp).embed(["test"]))  # it must load
+        if (ASSETS / "models").exists():
+            shutil.rmtree(ASSETS / "models")  # also the model of an earlier version
+        shutil.copytree(made, target)
+    print(f"  model {MODEL_FOLDER} made")
 
 
 def parsers() -> None:

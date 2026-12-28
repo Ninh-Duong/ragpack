@@ -50,21 +50,45 @@ def same_path(a: str | Path, b: str | Path) -> bool:
             and same_file(a.parent, b.parent))
 
 
-def fingerprint(repo: Path) -> str | None:
-    """Hash of HEAD plus working-tree status; changes on any commit or file edit."""
-    out = []
-    for args in (["rev-parse", "HEAD"], ["status", "--porcelain"]):
-        r = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True)
-        if r.returncode and args[0] == "status":
-            return None
-        out.append(r.stdout)
-    return hashlib.sha256("".join(out).encode()).hexdigest()[:16]
+def _git(repo: Path, *args: str) -> bytes | None:
+    """Output of a read-only git command, which takes no lock in the repository; None when it fails."""
+    r = subprocess.run(["git", "--no-optional-locks", "-C", str(repo), *args], stdin=subprocess.DEVNULL, capture_output=True)
+    return None if r.returncode else r.stdout
+
+
+def _pathspec(repo: Path, pack: str | Path | None) -> list[str]:
+    """The scanned folder without a pack in it: ragpack writes to the pack after the fingerprint is taken."""
+    try:
+        inside = plain_path(pack).resolve().relative_to(repo.resolve()).as_posix() if pack else "."
+    except ValueError:
+        inside = "."
+    # ponytail: a pack that is the repository root itself always shows "changed"; list its files if anyone does that
+    return ["--", ".", *([f":(exclude,literal){inside}"] if inside != "." else [])]
+
+
+def fingerprint(repo: Path, pack: str | Path | None = None) -> str | None:
+    """Hash of HEAD, the content of tracked changes, and name, size and modification time of untracked files."""
+    where = _pathspec(repo, pack)
+    others = _git(repo, "ls-files", "-o", "--exclude-standard", "-z", *where)
+    if others is None:
+        return None
+    head = _git(repo, "rev-parse", "--verify", "HEAD")
+    base = (head or _git(repo, "hash-object", "-t", "tree", "--stdin") or b"").decode().strip()  # no commit: empty tree
+    diff = _git(repo, "diff", "--no-ext-diff", "--no-textconv", "--full-index", base, *where)
+    digest = hashlib.sha256(b"\0".join((base.encode(), diff or b"", others)))
+    for name in filter(None, others.split(b"\0")):
+        try:
+            st = os.lstat(repo / os.fsdecode(name))
+            digest.update(f"{st.st_size}:{st.st_mtime_ns};".encode())
+        except OSError:
+            digest.update(b"-;")
+    return digest.hexdigest()[:16]
 
 
 def record(repo: Path, pack: Path, profile: str, revision: str | None) -> None:
     repo = repo.resolve()
     entry = {"path": str(repo), "name": repo.name, "pack": os.path.abspath(pack), "profile": profile,
-             "last_scan": now(), "revision": revision, "fingerprint": fingerprint(repo)}
+             "last_scan": now(), "revision": revision, "fingerprint": fingerprint(repo, pack)}
     _update(lambda entries: [e for e in entries if e["path"] != str(repo)] + [entry])
 
 
@@ -72,7 +96,7 @@ def status(entry: dict) -> str:
     repo = Path(entry["path"])
     if not repo.is_dir():
         return "missing"
-    return "up-to-date" if fingerprint(repo) == entry.get("fingerprint") else "changed"
+    return "up-to-date" if fingerprint(repo, entry.get("pack")) == entry.get("fingerprint") else "changed"
 
 
 def list_repos() -> list[dict]:
@@ -108,6 +132,16 @@ def forget(packs: list[str], path: str | None = None) -> bool:
         return True
     except OSError:  # locked or read-only
         return False
+
+
+def relocate(old: str, new: Path, pack: Path) -> None:
+    """Point the entry of `old` to its new folder and pack; ValueError when the list changed meanwhile."""
+    def change(entries: list[dict]) -> list[dict]:
+        if any(same_path(e["path"], new) for e in entries) or not any(e["path"] == old for e in entries):
+            raise ValueError("the repository list was changed by another program meanwhile")
+        moved = {"path": str(new), "name": new.name, "pack": str(pack)}
+        return [{**e, **moved} if e["path"] == old else e for e in entries]
+    _update(change)
 
 
 def remove(path: str, delete_pack: bool = False) -> dict:

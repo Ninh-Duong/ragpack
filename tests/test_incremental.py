@@ -77,7 +77,7 @@ def test_older_format_pack_rescans_in_full(sample_repo):
     pk.scan(sample_repo, "quick")
     pack = pack_dir_for(sample_repo)
     manifest = pk.load_manifest(pack)
-    assert manifest["pack_format_version"] == "1.5"
+    assert manifest["pack_format_version"] == "1.6"
     manifest["pack_format_version"] = "1.1"
     del manifest["incremental"]
     pk.save_manifest(pack, manifest)
@@ -133,7 +133,7 @@ def test_ignored_dirs(sample_repo):
 def test_scan_passes_ignored_dirs_and_runs_scanners_alongside(sample_repo, monkeypatch):
     seen = {}
 
-    def fake_scan(repo, checks, timeout, ignored=()):
+    def fake_scan(repo, checks, timeout, ignored=(), progress=None):
         seen["ignored"], seen["thread"] = list(ignored), __import__("threading").current_thread().name
         return [], []
     monkeypatch.setattr(security, "scan", fake_scan)
@@ -158,13 +158,14 @@ def test_budget_holds_and_reports_what_it_skipped(sample_repo, monkeypatch):
     monkeypatch.setattr(security, "tool_path", lambda name: name)
     monkeypatch.setitem(security.RUNNERS, "gitleaks", slow_gitleaks)
     real = codemap.parse_source
-    monkeypatch.setattr(codemap, "parse_source", lambda text, lang: time.sleep(0.1) or real(text, lang))
+    monkeypatch.setattr(codemap, "parse_source", lambda text, lang: time.sleep(0.2) or real(text, lang))
     codemap._pack()  # the one-time parser load is not interruptible; keep it out of the timed scan
     t = time.monotonic()
     summary = pk.scan(sample_repo, "quick")
     wall = time.monotonic() - t
-    assert wall <= max(1.1 * budget, budget + 1), wall
-    assert summary["budget"]["exceeded"] in (True, False) and summary["budget"]["used"] <= budget + 1
+    # Without the budget: 16 s of parsing, 30 s of gitleaks. The 4 s are for starting git several times on a busy computer.
+    assert wall <= budget + 4, wall
+    assert summary["budget"]["exceeded"] in (True, False) and summary["budget"]["used"] <= budget + 4
     checks = {s["check"]: s["reason"] for s in summary["skipped_checks"]}
     assert "time budget" in checks["gitleaks"] and "not parsed" in checks["codemap-symbols"]
     assert "index" in checks

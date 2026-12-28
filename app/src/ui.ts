@@ -45,7 +45,7 @@ const STATUS: Record<string, [string, string, string]> = {
   connected: ["ok", "check", "Connected"], "not-connected": ["info", "x", "Not connected"], "not-found": ["info", "x", "Not found"],
   written: ["ok", "check", "Written"], pending: ["warn", "clock", "Pending"], stale: ["warn", "clock", "Stale"],
   "not-written": ["info", "x", "Not written"], writing: ["info", "clock", "Writing"], failed: ["warn", "alert", "Failed"], skipped: ["info", "x", "Skipped"],
-  ready: ["ok", "check", "Ready"], "not-configured": ["warn", "alert", "Not configured"],
+  ready: ["ok", "check", "Ready"], "not-configured": ["warn", "alert", "Not configured"], checking: ["info", "clock", "Checking"],
 };
 
 /** `quiet` drops the pill edge and the color, for a state that needs no attention. */

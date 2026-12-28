@@ -10,7 +10,7 @@ git -C path/to/repo apply <patch>
 
 By default every path in the patch is under `ragpack/.ai-context/`; nothing is added at the repository root:
 
-- the pack's text files: `manifest.json`, `codemap.json`, `findings.json`, `findings.sarif`, `sbom.cdx.json` (when written), `steering.json`, `docs/`, `chunks.jsonl`, `llms.txt`, `llms-full.txt`, `eval/report.json`
+- the pack's text files: `manifest.json`, `codemap.json`, `findings.json`, `findings.sarif`, `sbom.cdx.json` (when written), `steering.json` (when written), `docs/`, `chunks.jsonl`, `llms.txt`, `llms-full.txt`, `eval/report.json`
 - agent discovery files, generated from the pack:
 
 | File | For | Content |

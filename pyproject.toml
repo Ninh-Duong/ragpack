@@ -19,7 +19,13 @@ claude = ["anthropic>=2.22"]
 ragpack = "ragpack.cli:main"
 
 [dependency-groups]
-dev = ["pytest>=8", "pyinstaller>=6", "ruff>=0.8"]
+dev = [
+    "pytest>=8",
+    "pyinstaller>=6",
+    "ruff>=0.8",
+    "pytest-xdist>=3.6",
+    "onnx>=1.17",  # scripts/fetch_assets.py makes the INT8 model
+]
 
 [build-system]
 requires = ["hatchling"]

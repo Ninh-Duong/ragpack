@@ -18,9 +18,9 @@ import uuid
 from collections import Counter
 from pathlib import Path
 
-from ragpack import registry
-from ragpack.pack import MODEL_DOCS, doc_path, load_manifest, read_document, run_lock
-from ragpack.paths import data_dir, pack_dir_for
+from ragpack import ingest, jsonio, registry
+from ragpack.pack import MODEL_DOCS, SCAN_DOCS, doc_path, load_manifest, read_document, run_lock
+from ragpack.paths import data_dir, pack_dir_for, path_hash
 from ragpack.redact import redact_text, scrub_paths
 
 DELETING = ".deleting"
@@ -415,6 +415,88 @@ def existing(pack: str | Path) -> Path | None:
     return pack if os.path.lexists(pack) else next(iter(_leftovers(pack)), None)
 
 
+# ---------- move to another repository folder ----------
+
+def _check_same_repository(manifest: dict, new: Path) -> None:
+    """ValueError unless `new` is the folder that was scanned: its git history has the commit with these files."""
+    commit = str(manifest["revision"].get("commit") or "")
+    if not re.fullmatch(r"[0-9a-f]{40,64}", commit):
+        raise ValueError("the pack was scanned without a commit, so nothing proves that this is the same repository")
+    if not new.is_dir():
+        raise ValueError(f"{new} is not a folder")
+    ingest.git(new, "rev-parse", "--git-dir")  # says so when it is no git repository
+    try:
+        ingest.git(new, "cat-file", "-e", commit + "^{commit}")
+        tracked = {n for n in ingest.git(new, "ls-tree", "-r", "--name-only", "-z", commit).split("\0") if n}
+    except ValueError:
+        raise ValueError(f"{new} is another repository: it does not have the scanned commit {commit[:10]}") from None
+    known = manifest["files"].keys() | {s["path"] for s in manifest["skipped_paths"]}
+    if 2 * len(tracked & known) < len(tracked) or not (tracked or new.joinpath(".git").exists()):
+        raise ValueError(f"{new} is not the folder that was scanned; choose the same folder of the repository")
+
+
+def _checked_move(old: str, new: Path) -> tuple[Path, dict]:
+    """(pack, manifest) that may move from `old` to `new`; ValueError with the reason when it must not."""
+    entries = registry.load()
+    entry = next((e for e in entries if e["path"] == old), None)
+    if entry is None:
+        raise ValueError(f"{old} is not in the repository list")
+    if any(registry.same_path(e["path"], new) for e in entries):
+        raise ValueError(f"{new} is already in the repository list")
+    pack = Path(entry["pack"])
+    if not os.path.lexists(pack) and pack.is_relative_to(old):
+        pack = new / pack.relative_to(old)  # a pack inside the repository moved with it
+    if _is_link(pack):
+        raise ValueError(f"{pack} is a link to another folder")
+    manifest = _manifest(pack)
+    if manifest is None:
+        raise ValueError(f"no usable pack in {pack}")
+    if len(registry.entries_of(entry["pack"])) > 1:
+        raise ValueError(f"another repository uses the pack {pack} too")
+    _check_same_repository(manifest, new)
+    if os.path.lexists(pack_dir_for(new)):
+        raise ValueError(f"{new} already has a pack: {pack_dir_for(new)}")
+    return pack, manifest
+
+
+def _repoint(folder: Path, target: Path, old: str, new: Path) -> None:
+    """Write the new repository folder into the pack and the list; on a failure the files are as before."""
+    names = ("repo_path.json", MANIFEST)
+    before = {n: (folder / n).read_bytes() for n in names if (folder / n).is_file()}
+    try:
+        with _held(folder):
+            jsonio.write_json(folder / "repo_path.json", {"path": str(new)}, indent=None)
+            repo = {"name": new.name, "path_hash": path_hash(new)}
+            jsonio.update_json(folder / MANIFEST, lambda m: {**m, "repo": {**m["repo"], **repo}})
+            registry.relocate(old, new, target)
+    except BaseException:
+        for name, data in before.items():
+            _retry(lambda name=name, data=data: (folder / name).write_bytes(data))
+        raise
+
+
+def move(old: str | Path, new: str | Path) -> dict:
+    """Give the pack of a moved repository to its new folder, documents included. Nothing changes on a failure."""
+    old, new = str(Path(old).resolve()), Path(new).resolve()
+    pack, _ = _checked_move(old, new)
+    target = pack_dir_for(new) if _in_data(pack) else pack
+    source, folder = _long(pack), _long(target)
+    try:
+        with _held(source):
+            pass  # released before the move: Windows moves no folder with an open file
+        if folder != source:
+            _retry(lambda: os.rename(source, folder))
+        try:
+            _repoint(folder, target, old, new)
+        except BaseException:
+            if folder != source:
+                _retry(lambda: os.rename(folder, source))
+            raise
+    except OSError as e:
+        raise ValueError(f"the pack was not moved: {e.strerror or e}. Close the programs that use {pack} and try again")
+    return {"moved": True, "path": str(new), "name": new.name, "pack": str(target)}
+
+
 # ---------- copy ----------
 
 class _Cleaner:
@@ -474,7 +556,7 @@ def _start_page(manifest: dict, links: list[str], unwritten: list[str], stale: i
              f"{len(links)} of {len(links) + len(unwritten)} documents are here: {len(unwritten)} not written yet, "
              f"{stale} out of date.", "", "## Documents", "", *links]
     if full:
-        lines += ["", "All documents in one file: [llms-full.txt](llms-full.txt)"]
+        lines += ["", "The written documents in one file: [llms-full.txt](llms-full.txt)"]
     if unwritten:
         lines += ["", "## Not written yet", "", *(f"- {doc_id}" for doc_id in unwritten)]
     return "\n".join(lines) + "\n"
@@ -484,8 +566,7 @@ def _copy_docs(pack: Path, target: Path, clean: _Cleaner, manifest: dict) -> Non
     """Document bodies without their JSON header, which Markdown viewers show as text, and a start page."""
     order = {doc_id: i for i, doc_id in enumerate(MODEL_DOCS)}
     fixed = len(order) + 1  # tree and security are reference material: last
-    entries = sorted(manifest["documents"], key=lambda d: order.get(d["id"], fixed if d["id"] in ("tree", "security")
-                                                                    else fixed - 1))
+    entries = sorted(manifest["documents"], key=lambda d: order.get(d["id"], fixed if d["id"] in SCAN_DOCS else fixed - 1))
     links, unwritten, stale = [], [], 0
     for d in entries:
         document = None if d["status"] == "pending" else _document(pack, d["id"])

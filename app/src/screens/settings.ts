@@ -19,7 +19,7 @@ async function checkOllama(url: string): Promise<string | null> {
 }
 
 const PROVIDERS = { none: "None", claude: "Claude API", ollama: "Ollama (local)" };
-const EXAMPLES: Record<string, string> = { claude: "claude-opus-5-5", ollama: "llama3.1" };
+const EXAMPLES: Record<string, string> = { claude: "claude-opus-5-6", ollama: "llama3.1" };
 
 function modelForm(s: Settings): string {
   return `<h2>Own model</h2>

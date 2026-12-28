@@ -15,6 +15,14 @@ CONFIG_NAMES = {"pyproject.toml", "setup.py", "setup.cfg", "package.json", "tsco
                 "cargo.toml", "go.mod", "pom.xml", "build.gradle", "makefile", "dockerfile",
                 "docker-compose.yml", "requirements.txt", ".gitignore", ".editorconfig"}
 DOC_EXT = {".md", ".rst", ".txt", ".adoc"}
+GENERATED_NAMES = {"package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "go.sum", "packages.lock.json",
+                   "gradle.lockfile", "bun.lockb"}  # lock files that do not end with .lock
+_GENERATED = re.compile(r".+\.lock|.+\.min\.(?:js|mjs|cjs|css)|.+\.map|.+\.generated\..+")
+DATA_EXT = {".csv", ".tsv", ".jsonl"}
+LARGE_DATA_EXT = {".json", ".xml", ".sql"}  # data only when large: small ones are settings, schemas and migrations
+LARGE_DATA_BYTES = 50 * 1024
+NO_CONTENT = ("generated", "data")  # roles whose content no prompt carries
+_MAIN_GUARD = re.compile(r"""^if __name__ == (?:"__main__"|'__main__')""", re.M)
 
 
 _local = threading.local()
@@ -40,14 +48,22 @@ def detect_language(path: str) -> str | None:
         return None
 
 
-def role(path: str) -> str:
+def role(path: str, size: int = 0) -> str:
+    """What a file is for, from its path; `size` in bytes tells large data files from small settings files."""
     low = path.lower()
     name = low.rsplit("/", 1)[-1]
+    suffix = Path(name).suffix
+    if name in GENERATED_NAMES or _GENERATED.fullmatch(name):
+        return "generated"
+    if suffix in DATA_EXT or (suffix in LARGE_DATA_EXT and size > LARGE_DATA_BYTES and name not in CONFIG_NAMES):
+        return "data"
+    if low.startswith(".github/workflows/") and suffix in (".yml", ".yaml"):
+        return "config"
     if "/test" in f"/{low}" or name.startswith("test_") or ".test." in name or ".spec." in name:
         return "test"
     if name in CONFIG_NAMES or name.endswith((".toml", ".yaml", ".yml", ".ini", ".cfg")):
         return "config"
-    if Path(name).suffix in DOC_EXT or low.startswith("docs/"):
+    if suffix in DOC_EXT or low.startswith("docs/"):
         return "docs"
     if low.startswith((".github/", "scripts/")):
         return "build"
@@ -105,8 +121,9 @@ def entry_from_text(path: str, text: str, parse: bool = True) -> dict:
     syms, names = parse_source(text, lang) if parse else ([], [])
     entry = {"path": path, "language": lang, "summary": first_comment(redact_text(text[:2000])[0]),
              "lines": text.count("\n") + (not text.endswith("\n") and bool(text)),
-             "role": role(path), "entry_point": name in ENTRY_NAMES or "__name__ == '__main__'" in text
-             or '__name__ == "__main__"' in text, "symbols": syms, "import_names": names}
+             "role": role(path, len(text.encode("utf-8"))),
+             "entry_point": name in ENTRY_NAMES or (lang == "python" and bool(_MAIN_GUARD.search(text))),
+             "symbols": syms, "import_names": names}
     if not parse:
         entry["parsed"] = False
     return entry
@@ -144,7 +161,7 @@ def render_tree(codemap: dict) -> str:
     """Annotated folder tree in Markdown, with a Mermaid graph of modules."""
     entries = codemap["files"]
     stats = _dir_stats(entries)
-    lines = ["## Folder tree", ""]
+    lines = ["Every folder and file of the repository, with its size in lines and its role.", "", "## Folder tree", ""]
     seen: set[str] = set()
     for e in sorted(entries, key=lambda e: e["path"]):
         parts = e["path"].split("/")
@@ -174,12 +191,13 @@ def assemble(entries: list[dict]) -> dict:
     groups = defaultdict(list)
     for e in entries:
         groups[module_of(e["path"])].append(e)
+    tested = {module_of(p) for e in entries if e["role"] == "test" for p in [e["path"], *e["imports"]]}
     modules = [{
         "name": name, "path": name if name != "(root)" else "",
         "files": len(es), "lines": sum(e["lines"] for e in es),
         "languages": sorted({e["language"] for e in es if e["language"]}),
         "entry_points": [e["path"] for e in es if e["entry_point"]],
-        "has_tests": any(e["role"] == "test" for e in es),
+        "has_tests": name in tested,
         "depends_on": sorted({module_of(t) for e in es for t in e["imports"]} - {name}),
     } for name, es in groups.items()]
     modules.sort(key=lambda m: -m["lines"])

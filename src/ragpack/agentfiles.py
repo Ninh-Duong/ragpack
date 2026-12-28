@@ -114,7 +114,7 @@ def skill_md(pack: Path) -> str:
              "2. Open only the references you need; token counts tell you what each costs.",
              "3. Check cited source lines (`[path:start-end]`) before changing code; *(inferred)* means unverified.",
              "", "## References", "", *(refs or ["- No documents written yet."]),
-             "- [All documents in one file](llms-full.txt)", "- [Security findings (SARIF)](findings.sarif)"]
+             "- [The written documents in one file](llms-full.txt)", "- [Security findings (SARIF)](findings.sarif)"]
     return "\n".join(lines) + "\n"
 
 

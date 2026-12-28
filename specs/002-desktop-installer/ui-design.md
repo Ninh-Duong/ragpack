@@ -10,7 +10,7 @@ Reviewed with `/ui-ux-pro-max` (design-system query: developer tool, desktop, co
 │            │──────────────────────────────────────────────│
 │ Repos      │                                              │
 │ New scan   │  content (max width 1200px, 24px gutters)     │
-│ Agents     │                                              │
+│ AI Agents  │                                              │
 │ Settings   │                                              │
 │            │                                              │
 │ v1.0  ◐    │  status region (aria-live="polite")          │
@@ -18,17 +18,18 @@ Reviewed with `/ui-ux-pro-max` (design-system query: developer tool, desktop, co
 ```
 
 - Left sidebar (220 px) with icon + text labels; the active item has an accent bar and `aria-current="page"`.
-- One primary action per screen, top right.
+- One primary action per screen, top right; on New scan in a bar at the bottom that stays in view, with the choice in words and the reason when it cannot start.
 - Minimum window 960×640; content scrolls, the sidebar does not.
 
 ## Screens
 
 | Screen | Content | States |
 |---|---|---|
+| Start | list of ragpack core and the agents with their state as each check ends; "Open ragpack now"; hidden when the checks end within 0.4 s | opens after 5 s at the latest; core cannot run: error, reinstall note, Try again |
 | Repositories | table: name, status badge (Up to date / Changed / Missing, icon + text), last scan, profile, actions (Open, Rescan; Remove quiet and set apart, with a dialog: keep or delete the data) | empty: "No repositories yet" + New scan button; loading: skeleton rows; missing: Locate / Remove |
-| New scan | step 1 folder picker (path shown in mono font); step 2 profile cards (radio group) with limits and budget; step 3 progress list by stage (list → redact → security → code map → index) with elapsed time; Cancel; summary card | error: not a git repository, explained under the folder field |
+| New scan | three groups: folder, scan profile cards, who writes (agent cards; account profile, model, effort; remaining usage at a fixed height; documents with estimates). Running: form becomes one line; large percentage, bar, elapsed time, phases Scan, Write, Index, work in progress, process log (fixed height, pauses scrolling when the user scrolls up), Cancel set apart. Ended: summary, tokens, Open pack, closed log | error: not a git repository, explained under the folder field; usage loading, unknown, Low under 20%, Limit reached, each in words with an icon; percentage never falls |
 | Pack viewer | tabs: Documents, Folder tree, Findings, Evaluation. Documents: left list, right rendered Markdown; `*(inferred)*` items shown with a dashed left border and "Inferred" label; citations are links that open the file in the default editor. Overview first, modules in their own group. Findings: one group per file with count and highest severity, filter by severity, option to hide test files. Header: folder, size, Copy path, Open folder, Save a copy | Mermaid error: source text + error note; pending docs: "Waiting for a model or agent" with instructions |
-| Agents | marked optional; one card per client: name, config path, status (Connected / Not connected / Not found), Connect or Disconnect button, "Restart the client to apply" note | not found: button disabled with reason; parse error: path + reason, nothing changed |
+| AI Agents | Writing defaults: default agent, one card per agent with account profile, model, effort, status and Save. Connect to your AI chat, marked optional: one card per client: name, config path, status (Connected / Not connected / Not found), Connect or Disconnect button, "Restart the client to apply" note | failed check: log on the card with step, exit code, time, how to fix it, Copy log, Check again; default agent failed: banner and an icon with text in the sidebar; client not found: button disabled with reason; parse error: path + reason, nothing changed |
 | Settings | Own model: provider radio (None / Claude API / Ollama), model field, API key field (password type, shows last 4 chars when set, Remove key button), Ollama URL; only the fields of the chosen provider; Storage card; theme: System / Light / Dark | Ollama not running: inline error with retry |
 
 ## Tokens
@@ -58,6 +59,6 @@ Type scale 12 / 14 / 16 / 20 / 24, body 14 px with line-height 1.5 (desktop dens
 - Focus ring 2 px `--focus` with 2 px offset; never removed.
 - Text contrast ≥ 4.5:1 and control edges ≥ 3:1 in both themes (measured on every screen for feature 012).
 - Icon-only buttons have `aria-label`; decorative icons `aria-hidden="true"`.
-- Progress and results announced through one `aria-live="polite"` region; errors use `role="alert"` next to their field.
+- Progress and results announced through one `aria-live="polite"` region: 25, 50 and 75%, failures and the end, not every log line; errors use `role="alert"` next to their field.
 - Confirmation dialog before removing a repository or deleting a pack; destructive buttons use `--danger` and are placed apart from primary actions.
 - After navigation, focus moves to the screen's `h1`.

@@ -2,14 +2,16 @@
 
 The ragpack app (Windows first) is a thin Tauri window over the same `ragpack` command line tool; every action runs a sidecar command with `--json` ([contract](../specs/002-desktop-installer/contracts/sidecar-cli.md)). A scan from the app and from the terminal produce the same pack.
 
+When the app starts it checks ragpack and the AI agents, without sending a prompt, and opens after at most 5 seconds. A warning appears only for the default agent; its error log is on the AI Agents screen.
+
 ## Screens
 
 | Screen | What you do |
 |---|---|
-| Repositories | See every scanned repository with status (Up to date, Changed, Missing), last scan and profile; Open, Rescan, Remove, Locate. Remove asks whether to keep or delete the data. Refreshes every 30 seconds. |
-| New scan | Pick a folder, a profile (limits and time budget shown) and who writes the documents, then press Start scan once. Follow the scan stages and each document, cancel, read the result and open its folder. |
-| Pack | Tabs for Documents (Markdown with Mermaid diagrams; inferred statements marked; citations open the file), Folder tree, Findings (grouped by file), Evaluation. **Write documents (n)** writes what is unwritten or stale. **Save a copy** saves the pack elsewhere. |
-| Agents | Connect or disconnect ragpack for Claude Code, Claude Desktop, Codex and Antigravity. |
+| Repositories | See every scanned repository with status (Up to date, Changed, Missing), last scan and profile; Open, Rescan, Remove, Locate. Locate gives the pack, with its documents, to the new folder of a moved repository; a folder without the scanned commit, or one that already has a pack, is refused (`ragpack repos --move OLD NEW`). Remove asks whether to keep or delete the data. Refreshes every 30 seconds. |
+| New scan | Pick a folder, a scan profile (limits and time budget shown) and who writes the documents: agent, account profile, model, effort and the documents. Then press Start scan once. Follow the percentage and the process log, cancel, read the result and open its folder. |
+| Pack | Tabs for Documents (Markdown with Mermaid diagrams; inferred statements marked; citations and links to scanned files open the file, web links open in the browser, any other link does nothing, and raw HTML is shown as text), Folder tree, Findings (grouped by file), Evaluation. **Write documents (n)** asks who writes, then writes what is unwritten or stale. **Rewrite** writes one document again; its current text stays until the new one passed its checks. **Save a copy** saves the pack elsewhere. |
+| AI Agents | Save the default agent and its account profile, model and effort; see the error log of a failed check. Optional: connect or disconnect ragpack for Claude Code, Claude Desktop, Codex and Antigravity. |
 | Settings | Optional own model (Claude API key or local Ollama), storage, and theme (kept by the app itself, not in `settings.json`). |
 
 ## Connecting agents
@@ -37,11 +39,18 @@ A scan finds files, symbols and findings by itself. Explanations need an AI, and
 | Own model | Claude API key or Ollama, set in Settings | the Claude API, or your Ollama server |
 | Scan only | nothing | nowhere |
 
-- No AI is used until you choose one. The app remembers the choice and shows it before each start.
-- Claude Code does not need a connection on the Agents screen, and its configuration is not changed. It runs without any tools: ragpack sends the code and saves the answer.
+- No AI is used until you choose one. The AI Agents screen saves the defaults; every start shows them, and a change there is for that run only.
+- Claude Code does not need a connection to your AI chat, and its configuration is not changed. It runs without any tools: ragpack sends the code and saves the answer.
 - Up to three documents are written at a time. A large document can take a few minutes. The run goes on when you open another screen of the app; closing the app stops it.
 - **Cancel** stops the writer and keeps finished documents. **Write documents** on the pack continues with the rest.
 - When Claude Code is signed out or its usage limit is reached, the run stops and the remaining documents are listed as skipped. One failed document does not stop the others. A writer problem never fails the scan.
+
+### Account profile, model and effort
+
+- **Account profile**: a Claude Code folder with one account, such as `.claude` or `.claude-work`. ragpack finds those in your home folder and accepts any other folder. It only tests whether the sign-in file exists and never reads it. With a chosen profile, API keys and cloud settings in the environment are not used. "Default account" leaves the environment as it is.
+- **Model and effort**: as listed by Claude Code, or a typed model name. Without saved defaults: the default model and effort `low`.
+- **Remaining usage** is read from Claude Code without a model request, when you select a profile or press Refresh. It says "Unknown" when Claude Code does not report it; older versions cannot. It never blocks a start.
+- **Documents**: tick what you need. Pages for tests, docs, specs and hidden folders are off at first. The input tokens shown are an estimate; the result shows the tokens used.
 
 From a terminal:
 
@@ -51,7 +60,15 @@ ragpack scan <repo> --writer claude-code
 ragpack generate <repo or pack> --writer claude-code   # write what is unwritten or stale
 ragpack scan <repo> --writer none                 # scan only
 ragpack settings set writer claude-code           # default for later runs
+ragpack agents                                    # account profiles and saved defaults
+ragpack agents set claude-code --model sonnet --effort medium
+ragpack usage claude-code --profile <folder>      # remaining usage and models
+ragpack health                                    # check the agents
+ragpack documents <repo or pack>                  # documents with their estimated tokens
+ragpack generate <repo or pack> --agent-model opus --effort high --docs overview,modules/api
 ```
+
+`--agent-profile`, `--agent-model` and `--effort` are for one run. `--docs` takes `default` (as in the app), `all` or a list of ids.
 
 With no writer saved, `ragpack scan` uses the own model when Settings names one. `ragpack eval` always uses the own model.
 

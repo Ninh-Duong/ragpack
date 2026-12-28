@@ -11,9 +11,11 @@ from pathlib import Path
 
 from ragpack import __version__, codemap, ingest, jsonio, profiles, security
 from ragpack.paths import pack_dir_for, path_hash
+from ragpack.progress import Progress
 from ragpack.redact import lines_of, redact_text, scrub_paths
 
-PACK_FORMAT_VERSION = "1.5"  # raise it when the rules in redact.py change: a full scan applies them everywhere
+PACK_FORMAT_VERSION = "1.6"  # raise it when the rules in redact.py change: a full scan applies them everywhere
+SCAN_DOCS = ("tree", "security")  # written by the scan, not by an agent
 MODEL_DOCS = ["overview", "architecture", "usage", "ops"]
 BRIEFS = {
     "overview": "What the repository does, who it is for, its main features and tech stack. "
@@ -197,7 +199,8 @@ def write_doc(pack: Path, doc_id: str, title: str, body: str, writer: dict | Non
                 "writer": writer or {"kind": "agent"}}
         _store(pack, manifest, entry, meta, f"# {title}\n\n{labeled}",
                None if cited is None else freshness.anchors_for(cites, cited))
-        manifest["writer"] = writer or manifest.get("writer") or {"kind": "agent"}
+        latest = {k: v for k, v in (writer or {}).items() if k != "tokens"}  # tokens belong to one document
+        manifest["writer"] = latest or manifest.get("writer") or {"kind": "agent"}
         save_manifest(pack, manifest)
     return {"ok": True, "citation_errors": [], "inferred_items": inferred, "redacted_lines": redacted,
             "diagram_errors": [], "diagram_warnings": diagram_warnings,
@@ -368,7 +371,8 @@ def _save_scan(pack: Path, manifest: dict, old: dict | None, cmap: dict, prof: d
         save_manifest(pack, manifest)
 
 
-def scan(repo: Path, profile: str = "standard", out: Path | None = None, on_stage=None) -> dict:
+def scan(repo: Path, profile: str = "standard", out: Path | None = None, on_stage=None,
+         progress: Progress | None = None) -> dict:
     """Scan a repository into its pack; refused while another run works on the pack."""
     start = time.monotonic()  # the budget covers the whole call
     repo = Path(repo).resolve()
@@ -376,19 +380,22 @@ def scan(repo: Path, profile: str = "standard", out: Path | None = None, on_stag
     rev = ingest.revision(repo)  # raises ValueError for a non-git folder, before anything is created
     pack = Path(out) if out else pack_dir_for(repo)
     with run_lock(pack):
-        return _scan(repo, pack, profile, rev, start, on_stage)
+        return _scan(repo, pack, profile, rev, start, on_stage, progress or Progress())
 
 
-def _scan(repo: Path, pack: Path, profile: str, rev: dict, start: float, on_stage) -> dict:
+def _scan(repo: Path, pack: Path, profile: str, rev: dict, start: float, on_stage, progress: Progress) -> dict:
     prof = profiles.get(profile)
+    progress.check_count = len(prof["checks"])
     # Local only (never written back): lets read_file find the repository.
     jsonio.write_json(pack / "repo_path.json", {"path": str(repo)}, indent=None)
-    from ragpack import exports, steering
+    from ragpack import exports, index, steering
     steering.snapshot(repo, pack)  # ragpack.toml, redacted, read by briefs and the own model
     old = load_json(pack, "manifest.json")
     seconds, skipped = prof["budget_seconds"], []
 
-    files_pass, skipped_paths, findings = _scan_files(repo, pack, prof, old, (start, seconds, skipped, on_stage))
+    index.preload()
+    clock = (start, seconds, skipped, on_stage)
+    files_pass, skipped_paths, findings, osv = _scan_files(repo, pack, prof, old, clock, progress)
     old_hashes = (old or {}).get("files", {})
     hashes = files_pass.hashes
     changed = {f for f in old_hashes.keys() | hashes.keys() if old_hashes.get(f) != hashes.get(f)}
@@ -400,9 +407,11 @@ def _scan(repo: Path, pack: Path, profile: str, rev: dict, start: float, on_stag
     from ragpack import freshness
     results, renewals = freshness.compare(old, files_pass, redactions)
     cmap = codemap.assemble(files_pass.entries)
+    if osv["packages"] is not None and "osv_key" in (old or {}):  # if this scan is cut off, its files fit no old key
+        jsonio.update_json(pack / "manifest.json", lambda m: {k: v for k, v in m.items() if k != "osv_key"})
     for name, data in (("codemap.json", cmap), ("findings.json", findings)):
         jsonio.write_json(pack / name, data, indent=1)
-    skipped += exports.write_exports(pack, repo, prof["checks"], skipped, seconds - _used(start))  # SARIF, SBOM
+    skipped += exports.write_exports(pack, repo, prof["checks"], skipped, osv["packages"])  # SARIF, SBOM
 
     manifest = {
         "pack_format_version": PACK_FORMAT_VERSION, "ragpack_version": __version__,
@@ -413,44 +422,71 @@ def _scan(repo: Path, pack: Path, profile: str, rev: dict, start: float, on_stag
         "budget": {"seconds": seconds, "used": 0, "exceeded": False},
         "incremental": {"files_parsed": files_pass.parsed, "files_reused": files_pass.reused,
                         "chunks_embedded": 0, "chunks_reused": 0},
+        **({"osv_key": osv["key"]} if osv["key"] else {}),
     }
     _write_fixed_docs(pack, manifest, cmap, findings, skipped)
     _save_scan(pack, manifest, old, cmap, prof, changed, results, renewals)
-    if _stage(on_stage, start, seconds, "index", skipped):
-        from ragpack import index
-        index.build(pack, deadline=start + seconds)
+    indexed = _stage(on_stage, start, seconds, "index", skipped)
+    if indexed:
+        index.build(pack, start + seconds, lambda done, total: progress.scan("vectors", "running", done, total))
+    progress.scan("vectors", "ok" if indexed else "skipped")
     from ragpack import registry
     registry.record(repo, pack, profile, rev["commit"])
     return _finish(pack, start, seconds, on_stage, skipped)
 
 
-def _scan_files(repo: Path, pack: Path, prof: dict, old: dict | None, clock: tuple) -> tuple:
+def _scan_files(repo: Path, pack: Path, prof: dict, old: dict | None, clock: tuple, progress: Progress) -> tuple:
     """Run the scanners on a background thread while the one file pass runs; both share the deadline.
 
-    Returns (file pass, skipped paths, findings in files git lists)."""
+    Returns (file pass, skipped paths, findings in files git lists, osv-scanner result)."""
     start, seconds, skipped, on_stage = clock
     _stage(on_stage, start, seconds, "list", skipped)
     with ThreadPoolExecutor(max_workers=1) as pool:
-        sec = (pool.submit(_security, repo, prof["checks"], seconds - _used(start))
+        sec = (pool.submit(_security, repo, prof["checks"], seconds - _used(start), pack, old, progress)
                if _stage(on_stage, start, seconds, "security", skipped) else None)
+        for check in () if sec else prof["checks"]:
+            progress.scan(check, "skipped")
         if on_stage:  # the file pass redacts and parses; redaction always runs, whatever the budget
             on_stage("redact", "running", _used(start))
         from ragpack import freshness
         files_pass = _FilePass(old, load_json(pack, "codemap.json", {"modules": [], "files": []}), start + seconds,
                                freshness.watched(old))
-        files, skipped_paths = ingest.list_files(repo, prof, files_pass, pack)
-        findings, skipped_checks = sec.result() if sec else ([], [])
+        files, skipped_paths = ingest.list_files(repo, prof, files_pass, pack, progress)
+        findings, skipped_checks, osv = sec.result() if sec else ([], [], {"key": None, "packages": []})
     # Scanners walk the folder; keep findings in files git lists (ignored files are noise).
     listed = set(files) | {s["path"] for s in skipped_paths}
     skipped += skipped_checks + files_pass.skipped()
-    return files_pass, skipped_paths, [f for f in findings if f["path"] in listed]
+    return files_pass, skipped_paths, [f for f in findings if f["path"] in listed], osv
 
 
-def _security(repo: Path, checks: list[str], seconds: float) -> tuple[list, list]:
-    findings, skipped = security.scan(repo, checks, seconds, ignored=ingest.ignored_dirs(repo))
+def _security(repo: Path, checks: list[str], seconds: float, pack: Path, old: dict | None,
+              progress: Progress) -> tuple[list, list, dict]:
+    """(findings, skipped checks, osv-scanner result: `key` to compare next time, `packages` or None when reused).
+
+    osv-scanner loads its whole database on every start, so its last result is kept while its key is the same."""
+    from ragpack.exports import NO_COMPONENTS
+    end, extra, kept = time.monotonic() + seconds, {}, []
+    osv = {"key": None, "packages": []}
+    if "osv-scanner" in checks:
+        with contextlib.suppress(OSError):  # a file that cannot be read now: run
+            osv["key"] = security.osv_key(repo)
+        no_packages = {"check": "sbom", "reason": NO_COMPONENTS} in (old or {}).get("skipped_checks", [])
+        complete = no_packages or (pack / "sbom.cdx.json").is_file()
+        if osv["key"] and osv["key"] == (old or {}).get("osv_key") and complete:
+            kept = [{k: v for k, v in f.items() if k != "id"} for f in load_json(pack, "findings.json", [])
+                    if f["tool"] == "osv-scanner"]
+            checks, osv["packages"] = [c for c in checks if c != "osv-scanner"], None
+            progress.scan("osv-scanner", "reused")
+        else:
+            extra = {"packages": osv["packages"]}
+    findings, skipped = security.scan(repo, checks, end - time.monotonic(), ignored=ingest.ignored_dirs(repo),
+                                      progress=progress, **extra)
+    if any(s["check"] == "osv-scanner" for s in skipped):
+        osv["key"] = None  # a failed run is not a result to keep
+    findings += kept
     findings = [{**f, "message": scrub_paths(f.get("message", ""), repo)} for f in findings]
     # Tool errors often quote absolute paths; packs must never carry them.
-    return findings, [{**s, "reason": scrub_paths(s["reason"], repo)} for s in skipped]
+    return findings, [{**s, "reason": scrub_paths(s["reason"], repo)} for s in skipped], osv
 
 
 def _write_fixed_docs(pack: Path, manifest: dict, cmap: dict, findings: list, skipped: list) -> None:

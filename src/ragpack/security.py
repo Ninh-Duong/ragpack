@@ -1,5 +1,6 @@
 """Run bundled security scanners and normalize their findings. Never stores secret values."""
 
+import hashlib
 import json
 import os
 import re
@@ -9,7 +10,9 @@ import tempfile
 import time
 from pathlib import Path
 
+from ragpack import __version__, ingest
 from ragpack.paths import assets_dir
+from ragpack.progress import Progress
 
 SEVERITIES = ["critical", "high", "medium", "low", "info"]
 _SEMGREP = {"ERROR": "high", "WARNING": "medium", "INFO": "low"}
@@ -19,6 +22,8 @@ _TEST_PATH = re.compile(  # stricter than codemap.role: a settings file of a tes
     r"(?i)(?:(?:^|.*/)(?:tests?|__tests__|testdata)/.*|(?:.*/)?(?:test_[^/]*|[^/]*(?:_test|\.test|\.spec)))"
     r"\.(?:py|pyi|[cm]?[jt]sx?|vue|svelte|go|java|kts?|scala|groovy|rb|php|cs|fs|vb|rs|c|h|cc|cpp|cxx|hpp|mm?|swift|dart"
     r"|lua|pl|exs?|erl|cljs?|hs|jl)")
+# Files osv-scanner takes no package from. Not here: setup.py, and Go, whose code it analyses when Go is installed.
+_NO_PACKAGES = re.compile(r"(?i).*\.(?:pyi?|[cm]?[jt]sx?|vue|svelte|css|scss|html|java|kt|php|cs|rs|c|h|cc|cpp|hpp|swift|md)")
 MAX_ALLOWLIST = 1000  # ignored folders passed to gitleaks
 _SECRET_RULE = re.compile(r"(?i)secrets?\.|hardcoded|hard-coded|-secret|-token|-password|api-key")
 
@@ -90,22 +95,46 @@ def run_gitleaks(exe: str, repo: Path, timeout: float, ignored: list[str] = ()) 
             for f in data]
 
 
-def _osv_severity(vuln: dict) -> str:
+def osv_severity(vuln: dict) -> str:
     sev = str((vuln.get("database_specific") or {}).get("severity", "")).lower()
     return {"moderate": "medium"}.get(sev, sev) if sev in SEVERITIES + ["moderate"] else "medium"
 
 
-def run_osv(exe: str, repo: Path, timeout: float) -> list[dict]:
+def osv_key(repo: Path) -> str | None:
+    """Hash of all that an osv-scanner run depends on: scanner, database and every file that can name a package.
+    None when that cannot be told: a nested repository, or settings whose exceptions end on a date."""
+    exe = tool_path("osv-scanner")
+    if not exe:
+        return None
+    h = hashlib.sha256(__version__.encode())
+    database = assets_dir() / "osv-db"
+    for p in [Path(exe), *sorted(p for p in database.rglob("*") if p.is_file())]:
+        st = p.stat()
+        h.update(f"{p}|{st.st_size}|{st.st_mtime_ns}\n".encode())
+    for name in sorted(set(ingest.git(repo, "ls-files", "-co", "--exclude-standard", "-z").split("\0")) - {""}):
+        path, base = repo / name, name.rsplit("/", 1)[-1].lower()
+        if path.is_dir() or base == "osv-scanner.toml":
+            return None
+        if path.is_file() and (base == "setup.py" or not _NO_PACKAGES.fullmatch(base)):
+            with path.open("rb") as f:
+                h.update(f"{name}|{hashlib.file_digest(f, 'sha256').hexdigest()}\n".encode())
+    return h.hexdigest()
+
+
+def run_osv(exe: str, repo: Path, timeout: float, packages: list | None = None) -> list[dict]:
+    """Vulnerable packages as findings. `packages` receives every package of the run, for the SBOM."""
     env = {"OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY": str(assets_dir() / "osv-db")}
     data = _run([exe, "scan", "source", "-r", str(repo), "--format", "json",
-                 "--offline-vulnerabilities"], timeout, env, empty_exit=(128,)) or {}  # 128: no package sources
+                 "--offline-vulnerabilities", "--all-packages"], timeout, env, empty_exit=(128,)) or {}  # 128: no package sources
     out = []
     for result in data.get("results", []):
         path = _rel(repo, (result.get("source") or {}).get("path", ""))
         for pkg in result.get("packages", []):
             p = pkg.get("package", {})
+            if packages is not None:
+                packages.append(pkg)
             for v in pkg.get("vulnerabilities", []):
-                out.append({"tool": "osv-scanner", "type": "dependency", "severity": _osv_severity(v),
+                out.append({"tool": "osv-scanner", "type": "dependency", "severity": osv_severity(v),
                             "path": path, "line": None, "end_line": None, "rule": v.get("id"), "package": p.get("name"),
                             "version": p.get("version"), "advisory": v.get("id"),
                             "message": v.get("summary", ""), "fix": "Upgrade to a fixed version."})
@@ -129,25 +158,34 @@ def run_semgrep(exe: str, repo: Path, timeout: float) -> list[dict]:
 RUNNERS = {"gitleaks": run_gitleaks, "osv-scanner": run_osv, "semgrep": run_semgrep}
 
 
-def scan(repo: Path, checks: list[str], timeout: float, ignored: list[str] = ()) -> tuple[list[dict], list[dict]]:
+def scan(repo: Path, checks: list[str], timeout: float, ignored: list[str] = (),
+         packages: list | None = None, progress: Progress | None = None) -> tuple[list[dict], list[dict]]:
     """Return (findings, skipped_checks). All checks share one deadline `timeout` seconds from now;
-    `ignored` lists git-ignored folders that gitleaks must not walk."""
+    `ignored` lists git-ignored folders that gitleaks must not walk; `packages` is filled by osv-scanner."""
     deadline = time.monotonic() + timeout
-    findings, skipped = [], []
+    findings, skipped, progress = [], [], progress or Progress()
+
+    def skip(check: str, reason: str) -> None:
+        skipped.append({"check": check, "reason": reason})
+        progress.scan(check, "skipped")
+
     for check in checks:
         exe, left = tool_path(check), deadline - time.monotonic()
         if not exe:
-            skipped.append({"check": check, "reason": "tool not installed"})
+            skip(check, "tool not installed")
             continue
         if left < 1:
-            skipped.append({"check": check, "reason": "profile time budget exceeded"})
+            skip(check, "profile time budget exceeded")
             continue
+        progress.scan(check, "running")
         try:
-            findings += RUNNERS[check](exe, repo, left, **({"ignored": ignored} if check == "gitleaks" else {}))
+            extra = {"gitleaks": {"ignored": ignored}, "osv-scanner": {"packages": packages}}.get(check, {})
+            findings += RUNNERS[check](exe, repo, left, **extra)
+            progress.scan(check, "ok")
         except subprocess.TimeoutExpired:
-            skipped.append({"check": check, "reason": "stopped at the profile time budget"})
+            skip(check, "stopped at the profile time budget")
         except (RuntimeError, OSError) as e:
-            skipped.append({"check": check, "reason": f"failed: {e}"})
+            skip(check, f"failed: {e}")
     return findings, skipped
 
 
@@ -175,7 +213,8 @@ def _cite(f: dict) -> str:
 
 def render_security(findings: list[dict], skipped: list[dict]) -> str:
     counts = {s: sum(f["severity"] == s for f in findings) for s in SEVERITIES}
-    lines = ["## Summary", "", "| Severity | Findings |", "|---|---|"]
+    lines = ["What the security checks found: possible secrets, vulnerable dependencies and code findings.", "",
+             "## Summary", "", "| Severity | Findings |", "|---|---|"]
     lines += [f"| {s} | {n} |" for s, n in counts.items()]
     lines += ["", "Values of secrets are never shown; only their location and type.", ""]
     for kind, title in (("secret", "Secrets"), ("dependency", "Vulnerable dependencies"),

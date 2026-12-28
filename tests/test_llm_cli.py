@@ -28,7 +28,7 @@ def test_generate_writes_docs_with_retry(sample_repo, monkeypatch):
 def test_cli_scan_json_and_errors(sample_repo, tmp_path, capsys):
     assert cli.main(["scan", str(sample_repo), "--profile", "quick", "--json", "--progress"]) == 0
     lines = capsys.readouterr().out.strip().splitlines()
-    stages = [json.loads(line)["stage"] for line in lines[:-1]]
+    stages = [x["stage"] for x in map(json.loads, lines[:-1]) if "event" not in x]
     assert stages == ["list", "security", "redact", "codemap", "index", "done"]
     assert cli.main(["scan", str(tmp_path), "--json"]) == 1
     assert "error" in json.loads(capsys.readouterr().out)
@@ -96,9 +96,9 @@ def _fake_anthropic(monkeypatch, reply):
 
 def test_claude_streams_with_same_parameters(monkeypatch):
     calls = _fake_anthropic(monkeypatch, lambda kw: ("end_turn", "hello"))
-    assert llm._claude("the prompt", "claude-opus-5-5", "test-key") == "hello"
+    assert llm._claude("the prompt", llm.DEFAULT_MODELS["claude"], "test-key") == "hello"
     kw = calls[0]
-    assert kw["model"] == "claude-opus-5-5" and kw["max_tokens"] == 16000
+    assert kw["model"] == "claude-opus-5-6" and kw["max_tokens"] == 64000
     assert kw["betas"] == ["server-side-fallback-2026-07-01"] and kw["fallbacks"] == "default"
     assert kw["output_config"] == {"effort": "high"}
     assert kw["messages"] == [{"role": "user", "content": "the prompt"}]
@@ -201,10 +201,10 @@ def test_scan_writes_docs_with_configured_model(sample_repo, monkeypatch, capsys
     calls = _own_model(monkeypatch)
     assert cli.main(["scan", str(sample_repo), "--profile", "quick", "--json", "--progress"]) == 0
     lines = [json.loads(line) for line in capsys.readouterr().out.strip().splitlines()]
-    assert [x["stage"] for x in lines[:-1] if "stage" in x][-2:] == ["done", "write docs"]
+    assert [x["stage"] for x in lines[:-1] if "event" not in x][-2:] == ["done", "write docs"]
     summary = lines[-1]
     assert summary["documents"] and all(r["ok"] for r in summary["documents"])
-    assert summary["pending"] == []
+    assert [p["doc_id"] for p in summary["pending"]] == ["modules/tests"]  # not selected by default
     assert set(calls) == {("ollama", "qwen3", "http://127.0.0.1:9")}
     man = pk.load_manifest(pack_dir_for(sample_repo))
     assert man["writer"]["provider"] == "ollama"

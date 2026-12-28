@@ -1,160 +1,43 @@
-// Who writes the documents, and the one scan or write run of the app.
+// The one scan or write run of the app.
 // The run lives here and not in a screen: leaving a screen never stops it. Only Cancel does, or closing
 // the app (Tauri ends its child processes on exit). Screens show it with mountRun and watchRun.
 import { navigate } from "./main";
+import { recheck, watchable } from "./health";
+import { Selection, Writer } from "./picker";
+import { logView, note, noteStep, RunLog, sentence, Step } from "./run-log";
 import { run, stream, Stream } from "./sidecar";
 import { mountLocation } from "./storage";
-import { announce, errorBox, esc, icon, severityBadge, statusBadge } from "./ui";
-
-// ---- Writers ----
-
-export interface Writer { id: string; name: string; state: string; hint?: string }
-interface WriterSettings { writer?: string; provider?: string; model?: string; ollama_url?: string }
-export interface Choice { writers: Writer[]; settings: WriterSettings; error?: string }
-
-const SCAN_ONLY: Writer = { id: "none", name: "Scan only", state: "ready" };
-
-/** Writer states and the saved choice; without them only a scan is possible. */
-export async function loadChoice(): Promise<Choice> {
-  try {
-    const [writers, settings] = await Promise.all([run<Writer[]>(["writers"]), run<WriterSettings>(["settings"])]);
-    return { writers, settings };
-  } catch (e) {
-    return { writers: [SCAN_ONLY], settings: {}, error: `Could not check the writers: ${(e as Error).message}` };
-  }
-}
-
-/** The writer chosen last time, when it can be used now. */
-function savedWriter(c: Choice): Writer | undefined {
-  return c.writers.find((w) => w.id === c.settings.writer && w.state === "ready");
-}
-
-/** Ollama on this computer; its cloud models (names ending in "cloud") still run on ollama.com. */
-function staysLocal(s: WriterSettings): boolean {
-  try {
-    const host = new URL(s.ollama_url ?? "").hostname;
-    return /^(localhost|127(\.\d+){3}|\[::1\])$/.test(host) && !/[:-]cloud$/.test(s.model ?? "");
-  } catch {
-    return false;
-  }
-}
-
-function privacyNote(w: Writer, s: WriterSettings): string {
-  if (w.id === "none") return "No code leaves this computer.";
-  if (w.id === "claude-code") return "Redacted code is sent to the provider of Claude Code (normally Anthropic) and uses your plan.";
-  if (w.id !== "own-model") return `Redacted code is sent to the provider of ${w.name} and uses your plan or key.`;
-  if (s.provider === "claude") return "Redacted code is sent to Anthropic and is charged to your API key.";
-  return staysLocal(s) ? "Redacted code goes to Ollama on this computer and does not leave it."
-    : `Redacted code is sent to the provider behind Ollama at ${s.ollama_url ?? "the URL in Settings"} and uses your account there.`;
-}
-
-function about(w: Writer, s: WriterSettings): string {
-  if (w.id === "none") return "Write no documents now. You can do it later from the pack.";
-  if (w.id === "claude-code") return "The Claude Code installed on this computer writes every document.";
-  if (w.id !== "own-model") return "";
-  if (w.state !== "ready") return "Claude API or Ollama, as set in Settings.";
-  return `${s.provider === "claude" ? "Claude API" : "Ollama"}, ${s.model || "default model"}.`;
-}
-
-function writerCard(w: Writer, s: WriterSettings, checked: boolean): string {
-  const ready = w.state === "ready";
-  return `<div class="radio-card">
-    <input type="radio" name="writer" id="w-${esc(w.id)}" value="${esc(w.id)}" ${checked ? "checked" : ""} ${ready ? "" : "disabled"}>
-    <label class="card" for="w-${esc(w.id)}"><strong>${esc(w.id === "none" ? SCAN_ONLY.name : w.name)}</strong>
-      ${w.id === "claude-code" ? `<div><span class="tag">Recommended</span></div>` : ""}
-      <div class="muted">${esc(about(w, s))}</div>
-      ${w.id === "none" ? "" : `<div>${statusBadge(w.state)}</div>`}
-      ${ready || !w.hint ? "" : `<div>${esc(w.hint)}</div>`}</label></div>`;
-}
-
-export interface Picker { value: () => Writer | undefined; focus: () => void }
-
-/** Radio cards for the writers. `scanOnly` adds and preselects "Scan only" unless a saved writer is ready. */
-export function mountPicker(host: HTMLElement, scanOnly: boolean, choice: Promise<Choice>, onChange: () => void): Picker {
-  host.innerHTML = `<fieldset><legend>Who writes the documents?</legend>
-    <div class="radio-cards" data-cards><p class="muted">Checking which writers are ready...</p></div>
-    <div class="row picker-foot"><span class="muted" data-note></span><span class="spacer"></span>
-      <button type="button" data-check>Check again</button></div></fieldset>`;
-  const cards = host.querySelector<HTMLElement>("[data-cards]")!;
-  const check = host.querySelector<HTMLButtonElement>("[data-check]")!;
-  let loaded: Choice | undefined;
-  let picked: string | undefined;  // what the user selected here; it outlives "Check again"
-  const value = () => {
-    const id = cards.querySelector<HTMLInputElement>("input:checked")?.value;
-    return loaded?.writers.find((w) => w.id === id);
-  };
-  const note = (): string => {
-    const w = value();
-    const last = loaded!.writers.find((x) => x.id === loaded!.settings.writer);
-    const missed = last && last.state !== "ready" && !picked ? `${last.name} was used last time but is not ready. ` : "";
-    return missed + (w ? privacyNote(w, loaded!.settings) : "Choose a writer to continue.");
-  };
-  const changed = () => {
-    host.querySelector<HTMLElement>("[data-note]")!.textContent = note();
-    onChange();
-  };
-  const load = async (next: Promise<Choice>) => {
-    check.setAttribute("aria-disabled", "true");
-    loaded = await next;
-    const shown = loaded.writers.filter((w) => scanOnly || w.id !== "none");
-    const usable = shown.filter((w) => w.state === "ready");
-    const pick = usable.find((w) => w.id === picked) ?? usable.find((w) => w.id === loaded!.settings.writer)
-      ?? usable.find((w) => w.id === "none");
-    cards.innerHTML = (loaded.error ? errorBox(loaded.error) : "")
-      + shown.map((w) => writerCard(w, loaded!.settings, w === pick)).join("");
-    check.removeAttribute("aria-disabled");
-    changed();
-  };
-  cards.addEventListener("change", () => {
-    picked = value()?.id;
-    changed();
-    announce(note());
-  });
-  check.addEventListener("click", async () => {
-    if (check.getAttribute("aria-disabled")) return;
-    announce("Checking the writers");
-    await load(loadChoice());
-    announce(loaded!.error ?? loaded!.writers.filter((w) => w.id !== "none").map((w) => `${w.name}: ${w.state.replace("-", " ")}`).join(", "));
-  });
-  load(choice);
-  return { value, focus: () => (cards.querySelector<HTMLElement>("input:checked, input:enabled") ?? check).focus() };
-}
+import { announce, errorBox, esc, icon, severityBadge } from "./ui";
+import { mountWrite } from "./write-form";
 
 // ---- The run ----
 
 interface Doc { status: string; error?: string }
+type Phase = "scan" | "write" | "index";
 export interface WriteRun {
   kind: "scan" | "write"; name: string; writer: Writer; folder?: string; pack?: string;
   state: "running" | "cancelling" | "indexing" | "finished" | "cancelled" | "failed";
-  stages: { stage: string; status: string; elapsed: number }[];
+  percent: number; phase: Phase; started: number; ended: number; log: RunLog; working: Map<string, Step & { since: number }>;
   writing: boolean; docs: Map<string, Doc>; done: number; total: number;
   result?: any; error?: string; seen: boolean; stream?: Stream; giveUp?: (code: number) => void;
 }
 
-const STAGES: Record<string, string> = { list: "List files", security: "Security checks", redact: "Redact secrets",
-  codemap: "Code map", index: "Search index", done: "Done" };
+const PHASES: Record<Phase, string> = { scan: "Scan", write: "Write", index: "Index" };
+const ORDER = Object.keys(PHASES);
+const WAITING = ["sent", "correcting"];  // the steps in which a document waits for the model
 const KILL_WAIT_MS = 5000;
+const SAY_MS = 300;
 
 let current: WriteRun | undefined;
-const watchers = new Set<{ el: HTMLElement; fn: () => void }>();
-
+const views = watchable();
+const changed = views.changed;
 /** Calls fn now and after every change of the run, for as long as el is in the page. */
-export function watchRun(el: HTMLElement, fn: () => void): void {
-  watchers.add({ el, fn });
-  fn();
-}
-
-function changed(): void {
-  for (const w of watchers) {
-    if (w.el.isConnected) w.fn();
-    else watchers.delete(w);
-  }
-}
+export const watchRun = views.watch;
 
 const cancelling = (r: WriteRun) => r.state === "cancelling";
 const ended = (r: WriteRun) => ["finished", "cancelled", "failed"].includes(r.state);
 const plural = (n: number) => `${n} document${n === 1 ? "" : "s"}`;
-const samePack = (a?: string, b?: string) => !!a && !!b && a.replace(/\\/g, "/").toLowerCase() === b.replace(/\\/g, "/").toLowerCase();
+export const samePack = (a?: string, b?: string) => !!a && !!b && a.replace(/\\/g, "/").toLowerCase() === b.replace(/\\/g, "/").toLowerCase();
 const count = (r: WriteRun, status: string) => [...r.docs.values()].filter((d) => d.status === status).length;
 
 /** The run in progress, or one that ended while no screen showed it. */
@@ -172,24 +55,48 @@ export function markSeen(r: WriteRun): void {
   queueMicrotask(changed);
 }
 
+const unsaid: string[] = [];
+
+/** Announces what happens at about the same time in one message, because a new message replaces the last one. */
+function say(text: string): void {
+  if (unsaid.push(text) > 1) return;
+  window.setTimeout(() => announce(unsaid.splice(0).join(". ")), SAY_MS);
+}
+
+function onProgress(r: WriteRun, e: any): void {
+  if (!ORDER.includes(e.stage)) return;
+  if (ORDER.indexOf(e.stage) > ORDER.indexOf(r.phase)) r.phase = e.stage;
+  noteStep(r.log, e);
+  const key = `${e.stage}/${e.item}`;
+  if (["ok", "reused", "written", "failed", "skipped"].includes(e.step)) r.working.delete(key);
+  else if (sentence(e)) r.working.set(key, { ...e, since: r.working.get(key)?.step === e.step ? r.working.get(key)!.since : Date.now() });
+  const before = r.percent;
+  r.percent = Math.max(before, Math.min(Number(e.percent) || 0, 100));
+  const quarter = Math.floor(r.percent / 25) * 25;
+  // 100 is part of the sentence at the end of the run.
+  if (quarter > before && quarter < 100) say(`${activity(r)}, ${quarter} percent`);
+}
+
 function onDocument(r: WriteRun, e: any): void {
   r.docs.delete(e.doc_id);  // keeps the list in order of completion
   r.docs.set(e.doc_id, { status: e.status, error: e.error });
   r.total = e.total ?? r.total;
   r.done = Math.max(r.done, e.done ?? 0);  // events of several documents overlap
-  // Starts and skips are not announced: up to three documents run at a time, and a stop skips many at once.
-  if (e.status === "written" || e.status === "failed") announce(`${e.doc_id} ${e.status}, ${r.done} of ${r.total} done`);
+  if (e.status === "running") return;
+  r.working.delete(`write/${e.doc_id}`);
+  noteStep(r.log, { stage: "write", item: e.doc_id, step: e.status });
+  if (e.status === "failed") say(`${e.doc_id} failed`);  // skips come many at once; the end of the run counts them
 }
 
 function onLine(r: WriteRun, obj: any): void {
-  if (obj.stage === "write docs") {
-    Object.assign(r, { writing: true, pack: obj.pack ?? r.pack, total: obj.total ?? 0 });
-    announce(`Writing ${plural(r.total)}`);
-  } else if (obj.stage) {
-    r.stages.push(obj);
-    announce(`${STAGES[obj.stage] ?? obj.stage}: ${obj.status}`);
-  } else if (obj.event) {
-    if (obj.event === "document") onDocument(r, obj);
+  if (obj.event === "progress") {
+    onProgress(r, obj);
+  } else if (obj.event === "document") {
+    onDocument(r, obj);
+  } else if (obj.stage === "write docs") {
+    Object.assign(r, { writing: true, phase: "write", pack: obj.pack ?? r.pack, total: obj.total ?? 0 });
+  } else if (obj.event || obj.stage) {
+    return;  // the stages of a scan are part of its progress events
   } else if (obj.error) {
     r.error = obj.error;
   } else {
@@ -220,25 +127,35 @@ async function finish(r: WriteRun, code: number): Promise<void> {
       : "Writing stopped unexpectedly.";
   }
   if (r.pack && r.writing && (state === "cancelled" || (state === "failed" && count(r, "written")))) {
-    r.state = "indexing";  // the stopped process did not get to it
+    Object.assign(r, { state: "indexing", phase: "index" });  // the stopped process did not get to it
+    r.working.clear();
+    note(r.log, "index", "Updating the search index");
     changed();
     await run(["index", r.pack]).catch((e) => (r.error = `The search index could not be updated: ${(e as Error).message}`));
   }
-  r.state = state;
-  r.stream = undefined;
-  if (!folderError(r)) announce(`${title(r)}. ${r.writing ? docsLine(r) : ""}`);  // that one is an alert
+  Object.assign(r, { state, stream: undefined, ended: Date.now() });
+  r.working.clear();
+  note(r.log, r.phase, title(r), state === "failed");
+  const percent = state === "finished" && r.percent === 100 ? ", 100 percent" : "";
+  if (!folderError(r)) say(`${title(r)}${percent}. ${r.writing ? docsLine(r) : ""}`);  // that one is an alert
   changed();
+  if (count(r, "skipped")) recheck();  // the agent stopped the run
+}
+
+/** One argument each, so that an empty value or one that starts with a dash stays a value. */
+function choiceArgs(sel: Selection): string[] {
+  const agent = sel.writer.id === "claude-code"
+    ? [["--agent-profile", sel.profile], ["--agent-model", sel.model], ["--effort", sel.effort]] : [];
+  return ["--writer", sel.writer.id, ...agent.filter(([, value]) => value !== undefined).map(([name, value]) => `${name}=${value}`),
+    ...(sel.docs?.length ? [`--docs=${sel.docs.join(",")}`] : [])];
 }
 
 async function start(r: WriteRun, args: string[]): Promise<void> {
   if (activeRun()) return;
   current = r;
   changed();
-  // Only the memory of the choice depends on this; the run itself gets the writer as an argument.
-  await run(["settings", "set", "writer", r.writer.id]).catch(() => {});
-  if (cancelling(r)) return finish(r, 1);
   try {
-    r.stream = await stream([...args, "--writer", r.writer.id, "--progress"], (obj) => onLine(r, obj));
+    r.stream = await stream([...args, "--progress"], (obj) => onLine(r, obj));
   } catch (e) {
     r.error = e instanceof Error ? e.message : String(e);
     return finish(r, 1);
@@ -270,16 +187,20 @@ async function cancelRun(): Promise<void> {
 }
 
 function newRun(fields: Pick<WriteRun, "kind" | "name" | "writer"> & Partial<WriteRun>): WriteRun {
-  return { state: "running", stages: [], writing: false, docs: new Map(), done: 0, total: 0, seen: false, ...fields };
+  return { state: "running", percent: 0, phase: "scan", started: Date.now(), ended: 0, log: [], working: new Map(),
+    writing: false, docs: new Map(), done: 0, total: 0, seen: false, ...fields };
 }
 
-export function startScan(folder: string, profile: string, writer: Writer): void {
+export function startScan(folder: string, profile: string, sel: Selection): void {
   const name = folder.split(/[\\/]/).filter(Boolean).pop() ?? folder;
-  start(newRun({ kind: "scan", name, folder, writer }), ["scan", folder, "--profile", profile]);
+  if (sel.docs && !sel.docs.length) sel = { writer: { id: "none", name: "Scan only", state: "ready" } };
+  start(newRun({ kind: "scan", name, folder, writer: sel.writer }), ["scan", folder, "--profile", profile, ...choiceArgs(sel)]);
 }
 
-function startWriting(pack: string, name: string, total: number, writer: Writer): void {
-  start(newRun({ kind: "write", name, pack, total, writer, writing: true }), ["generate", pack]);
+export function startWriting(pack: string, name: string, total: number, sel: Selection): void {
+  if (sel.docs && !sel.docs.length) return;  // without a list the core would write its default selection
+  start(newRun({ kind: "write", name, pack, total, writer: sel.writer, writing: true, phase: "write" }),
+    ["generate", pack, ...choiceArgs(sel)]);
 }
 
 // A reloaded page forgets the run, so it must not leave the process behind.
@@ -287,11 +208,23 @@ window.addEventListener("pagehide", () => void current?.stream?.child.kill());
 
 // ---- Views of the run ----
 
+const activity = (r: WriteRun) => ({ scan: "Scanning", write: "Writing documents", index: "Updating the search index" })[r.phase];
+
 export function title(r: WriteRun): string {
-  if (r.state === "finished") return r.kind === "scan" ? "Scan finished" : "Writing finished";
-  if (r.state === "cancelled") return r.writing ? "Writing cancelled" : "Scan cancelled";
-  if (r.state === "failed") return r.writing ? "Writing failed" : "Scan failed";
-  return r.writing ? `Writing documents ${r.done} of ${r.total}` : "Scanning";
+  if (!ended(r)) return activity(r);
+  return `${r.kind === "write" || (r.writing && r.state !== "finished") ? "Writing" : "Scan"} ${r.state}`;
+}
+
+/** The run in a few words, for the sidebar and the page title. */
+export function shortTitle(r: WriteRun): string {
+  if (ended(r)) return title(r);
+  return `${{ scan: "Scanning", write: "Writing", index: "Indexing" }[r.phase]} ${r.percent}%`;
+}
+
+function clock(ms: number): string {
+  const s = Math.max(0, Math.round(ms / 1000));
+  const two = (n: number) => String(n).padStart(2, "0");
+  return `${s >= 3600 ? `${Math.floor(s / 3600)}:${two(Math.floor(s / 60) % 60)}` : Math.floor(s / 60)}:${two(s % 60)}`;
 }
 
 function docsLine(r: WriteRun): string {
@@ -316,17 +249,64 @@ function docRows(r: WriteRun, statuses: string[]): string {
   return rows.length ? `<ul class="stages">${rows.join("")}</ul>` : "";
 }
 
-function activeBody(r: WriteRun): string {
-  const stages = r.stages.map((s) => `<li>${icon(s.status === "skipped" ? "x" : "check")}
-    ${esc(STAGES[s.stage] ?? s.stage)} <span class="muted num">${esc(s.elapsed)}s</span></li>`).join("");
-  const running = [...r.docs].filter(([, d]) => d.status === "running").map(([id]) => id);
-  const writing = `<progress max="${Math.max(r.total, 1)}" value="${r.done}" aria-label="Documents done"></progress>
-    <p>In progress: <span class="mono">${esc(running.join(", ") || "starting")}</span></p>
-    <p class="muted">${esc(r.writer.name)} writes them. A large document can take a few minutes. You can use other screens
-      meanwhile; closing ragpack stops the run.</p>${docRows(r, ["written", "failed", "skipped"])}`;
-  return `<p class="muted">${esc(r.folder ?? r.name)}</p>${r.error ? errorBox(r.error) : ""}
-    ${r.state === "indexing" ? `<p>Updating the search index, so finished documents can be found...</p>` : ""}
-    ${stages ? `<ul class="stages">${stages}</ul>` : ""}${r.writing ? writing : ""}`;
+/** The phases of this run with their state in words. */
+function phaseRows(r: WriteRun): string {
+  const phases = (r.kind === "write" ? ["write", "index"] : r.writer.id === "none" ? ["scan"] : ORDER) as Phase[];
+  return phases.map((p) => {
+    const place = ORDER.indexOf(p) - ORDER.indexOf(r.phase);
+    const [ic, state] = place > 0 ? ["", "waiting"] : place === 0 ? ["clock", "in progress"]
+      : p === "write" && r.state === "indexing" ? ["x", "stopped"] : ["check", "done"];
+    return `<li class="${ic ? "" : "waiting"}">${icon(ic)}<span>${PHASES[p]} <span class="muted">${state}</span></span></li>`;
+  }).join("");
+}
+
+function workingRows(r: WriteRun): string {
+  const rows = [...r.working.values()].map((w) => `<li><span>${esc(sentence(w))}${WAITING.includes(w.step)
+    ? ` <span class="num" data-since="${w.since}"></span>` : ""}</span></li>`);
+  return rows.join("") || `<li class="muted">${r.state === "indexing" ? "Updating the search index, so finished documents can be found" : "Starting"}</li>`;
+}
+
+function activeShell(r: WriteRun): string {
+  const writes = r.writer.id !== "none";
+  return `<div class="run-head"><span class="run-percent num" data-percent></span>
+      <div><h2 id="run-title" tabindex="-1"></h2><p class="muted">${esc(r.folder ?? r.name)}</p></div>
+      <div class="run-cancel"><button type="button" data-cancel ${writes ? `aria-describedby="run-kept"` : ""}>Cancel</button>
+        ${writes ? `<span class="muted" id="run-kept">Finished documents are kept.</span>` : ""}</div></div>
+    <progress max="100" aria-labelledby="run-title"></progress>
+    <p class="muted num">Elapsed <span data-since="${r.started}"></span><span data-docs></span></p>
+    <ul class="stages run-phases" data-phases></ul>
+    <h3>In progress</h3><ul class="stages" data-working></ul>
+    <div data-problems></div>
+    <p class="muted">${writes ? `${esc(r.writer.name)} writes the documents. A large one can take a few minutes. ` : ""}You can use
+      other screens meanwhile; closing ragpack stops the run.</p><div data-log></div>`;
+}
+
+const drawn = new WeakMap<Element, string>();
+
+/** Sets the content only when it changed, so that a selection or the focus in it survives. */
+function put(el: Element, html: string): void {
+  if (drawn.get(el) === html) return;
+  drawn.set(el, html);
+  el.innerHTML = html;
+}
+
+function tick(section: HTMLElement): void {
+  section.querySelectorAll<HTMLElement>("[data-since]").forEach((el) => (el.textContent = clock(Date.now() - Number(el.dataset.since))));
+}
+
+function updateActive(r: WriteRun, section: HTMLElement): void {
+  const $ = <T extends HTMLElement>(sel: string) => section.querySelector<T>(sel)!;
+  put($("#run-title"), title(r));
+  put($("[data-percent]"), `${r.percent}%`);
+  $<HTMLProgressElement>("progress").value = r.percent;
+  put($("[data-docs]"), r.writing ? ` · ${r.done} of ${plural(r.total)}` : "");
+  put($("[data-phases]"), phaseRows(r));
+  put($("[data-working]"), workingRows(r));
+  put($("[data-problems]"), (r.error ? errorBox(r.error) : "") + docRows(r, ["failed", "skipped"]));
+  const cancel = $("[data-cancel]");
+  put(cancel, { running: "Cancel", cancelling: "Cancelling..." }[r.state as string] ?? "Finishing...");
+  cancel.setAttribute("aria-disabled", String(r.state !== "running"));
+  tick(section);
 }
 
 function scanFacts(s: any): string {
@@ -341,34 +321,61 @@ function remaining(r: WriteRun): number {
   return r.kind === "scan" && r.state === "finished" ? r.result.pending?.length ?? 0 : r.total - count(r, "written");
 }
 
+function tokensLine(r: WriteRun): string {
+  const docs = (r.result?.documents ?? []) as { ok: boolean; tokens?: { input: number; output: number } | null }[];
+  const known = docs.flatMap((d) => d.tokens ?? []);
+  if (!known.length) return count(r, "written") ? "<p>Tokens used: Unknown</p>" : "";
+  const sum = (key: "input" | "output") => known.reduce((n, t) => n + (t[key] ?? 0), 0).toLocaleString();
+  const partly = docs.some((d) => d.ok && !d.tokens) ? "at least " : "";
+  return `<p class="num">Tokens used: ${partly}${sum("input")} input, ${sum("output")} output</p>`;
+}
+
 function endedBody(r: WriteRun, where: "scan" | "pack"): string {
   const written = docRows(r, ["written"]);
   const docs = r.writing || r.docs.size
-    ? `<p>${esc(r.writer.name)}: ${esc(docsLine(r))}</p>${docRows(r, ["failed", "skipped"])}
+    ? `<p>${esc(r.writer.name)}: ${esc(docsLine(r))}</p>${tokensLine(r)}${docRows(r, ["failed", "skipped"])}
        ${written ? `<details><summary>Written documents</summary>${written}</details>` : ""}`
     : r.state === "cancelled" ? "<p>Partial output is marked incomplete.</p>"
       : remaining(r) ? `<p>${plural(remaining(r))} still to be written.</p>` : "";
-  return `<div class="card">${r.error ? errorBox(r.error) : ""}
-    ${r.kind === "scan" && r.state === "finished" ? scanFacts(r.result) : ""}${docs}
+  return `<h2 id="run-title" tabindex="-1">${title(r)}</h2><div class="card">${r.error ? errorBox(r.error) : ""}${docs}
+    <p class="num">Duration ${clock(r.ended - r.started)}</p>
+    ${r.kind === "scan" && r.state === "finished" ? scanFacts(r.result) : ""}
     ${where === "scan" && r.pack ? `<div class="stack"><div data-location></div>
       <div class="row"><button type="button" class="primary" data-open>Open pack</button></div></div>
-      <div data-more></div>` : ""}</div>`;
+      <div data-more></div>` : ""}<div data-log></div></div>`;
 }
 
-/** A failed scan without a pack is explained under the folder field of New scan, not in the panel. */
-export const folderError = (r: WriteRun) => r.state === "failed" && r.kind === "scan" && !r.pack;
+/** A scan that failed before any work is explained under the folder field of New scan, not in the panel. */
+export const folderError = (r: WriteRun) => r.state === "failed" && r.kind === "scan" && !r.pack && !r.percent && r.log.length < 2;
+
+type LogView = ReturnType<typeof logView>;
+
+function buildActive(r: WriteRun, host: HTMLElement, log: LogView): void {
+  host.innerHTML = `<section aria-labelledby="run-title">${activeShell(r)}</section>`;
+  const section = host.firstElementChild as HTMLElement;
+  section.querySelector("[data-log]")!.append(log.el);
+  section.querySelector("[data-cancel]")!.addEventListener("click", cancelRun);
+  const timer = window.setInterval(() => (section.isConnected ? tick(section) : window.clearInterval(timer)), 1000);
+}
+
+function buildEnded(r: WriteRun, host: HTMLElement, where: "scan" | "pack", log: LogView): void {
+  const hadFocus = host.contains(document.activeElement);
+  log.el.open = false;
+  host.innerHTML = `<section aria-labelledby="run-title">${endedBody(r, where)}</section>`;
+  host.querySelector("[data-log]")!.append(log.el);
+  if (hadFocus) host.querySelector<HTMLElement>("#run-title")!.focus();
+  host.querySelector("[data-open]")?.addEventListener("click", () => navigate("pack", r.pack));
+  const location = host.querySelector<HTMLElement>("[data-location]");
+  if (location) mountLocation(location, r.pack!, { copy: false });
+  const more = host.querySelector<HTMLElement>("[data-more]");
+  if (more) mountWrite(more, r.pack!, r.name, remaining(r), false);
+}
 
 /** Shows the run: progress with Cancel, then its result. On a pack screen only the run of that pack. */
 export function mountRun(host: HTMLElement, where: "scan" | "pack", pack?: string): void {
   let shown: WriteRun | undefined;
   let done = false;
-  const build = (r: WriteRun) => {
-    shown = r;
-    done = false;
-    host.innerHTML = `<section aria-labelledby="run-title"><div class="header"><h2 id="run-title" tabindex="-1"></h2>
-      <button type="button" data-cancel>Cancel</button></div><div data-body></div></section>`;
-    host.querySelector("[data-cancel]")!.addEventListener("click", cancelRun);
-  };
+  let log: LogView;
   watchRun(host, () => {
     const r = current;
     if (!r || (where === "pack" && !samePack(r.pack, pack)) || (r !== shown && r !== openRun()) || folderError(r)) {
@@ -377,91 +384,21 @@ export function mountRun(host: HTMLElement, where: "scan" | "pack", pack?: strin
       return;
     }
     const isNew = r !== shown;
-    if (isNew) build(r);
+    if (isNew) {
+      shown = r;
+      done = false;
+      log = logView(r.log);
+      if (!ended(r)) buildActive(r, host, log);
+    }
     if (done) return;
-    const heading = host.querySelector<HTMLElement>("#run-title")!;
-    const cancel = host.querySelector<HTMLButtonElement>("[data-cancel]")!;
-    const body = host.querySelector<HTMLElement>("[data-body]")!;
-    heading.textContent = title(r);
-    if (!ended(r)) {
-      body.innerHTML = activeBody(r);
-      cancel.textContent = { running: "Cancel", cancelling: "Cancelling..." }[r.state as string] ?? "Finishing...";
-      cancel.setAttribute("aria-disabled", String(r.state !== "running"));
-      if (isNew) heading.focus();  // the button that started it is gone; after navigation the h1 takes over
+    if (ended(r)) {
+      done = true;
+      buildEnded(r, host, where, log);
+      markSeen(r);
       return;
     }
-    done = true;
-    const hadFocus = document.activeElement === cancel;
-    cancel.remove();
-    if (hadFocus) heading.focus();
-    body.innerHTML = endedBody(r, where);
-    body.querySelector("[data-open]")?.addEventListener("click", () => navigate("pack", r.pack));
-    const location = body.querySelector<HTMLElement>("[data-location]");
-    if (location) mountLocation(location, r.pack!, { copy: false });
-    const more = body.querySelector<HTMLElement>("[data-more]");
-    if (more) mountWrite(more, r.pack!, r.name, remaining(r), false);
-    markSeen(r);
-  });
-}
-
-/** "Write documents (n)": starts at once with the saved writer when it is ready, else asks who writes. */
-export function mountWrite(host: HTMLElement, pack: string, name: string, n: number, primary: boolean): void {
-  host.innerHTML = "<div></div>";  // a new element, so an earlier mount stops watching
-  const box = host.firstElementChild as HTMLElement;
-  if (n < 1) return;
-  let choice = loadChoice();
-  let shown = "";
-  const button = `<button type="button" data-write class="${primary ? "primary" : ""}">Write documents (${n})</button>`;
-
-  const choose = () => {
-    box.innerHTML = `<form class="card"><div></div><div class="row"><button class="primary" type="submit" disabled>Start writing (${n})</button>
-      <button type="button" data-back>Back</button></div></form>`;
-    const submit = box.querySelector<HTMLButtonElement>("[type=submit]")!;
-    const picker = mountPicker(box.querySelector<HTMLElement>("form > div")!, false, choice, () => (submit.disabled = !picker?.value()));
-    choice.then(() => picker.focus());
-    box.querySelector("form")!.addEventListener("submit", (e) => {
-      e.preventDefault();
-      const writer = picker.value();
-      if (writer) startWriting(pack, name, n, writer);
-    });
-    box.querySelector("[data-back]")!.addEventListener("click", () => {
-      choice = loadChoice();  // "Check again" may have changed it
-      idle();
-      box.querySelector<HTMLElement>("[data-write]")!.focus();
-    });
-  };
-
-  const idle = () => {
-    box.innerHTML = `<div class="row write-row">${button}<span class="muted" data-who></span></div>`;
-    const write = box.querySelector<HTMLButtonElement>("[data-write]")!;
-    const usable = (c: Choice) => { const w = savedWriter(c); return w?.id === "none" ? undefined : w; };
-    write.addEventListener("click", async () => {
-      const writer = usable(await choice);
-      if (!write.isConnected || activeRun()) return;
-      if (writer) startWriting(pack, name, n, writer);
-      else choose();
-    });
-    choice.then((c) => {
-      const writer = usable(c);
-      const who = box.querySelector<HTMLElement>("[data-who]");
-      if (!who) return;
-      who.textContent = writer ? `${writer.name} writes them. ${privacyNote(writer, c.settings)}` : "You choose who writes them next.";
-      if (!writer) return;
-      who.insertAdjacentHTML("afterend", `<button type="button">Change writer</button>`);
-      who.nextElementSibling!.addEventListener("click", choose);
-    });
-  };
-
-  watchRun(box, () => {
-    const r = activeRun();
-    const next = !r ? "idle" : samePack(r.pack, pack) ? "own" : "blocked";
-    if (next === shown) return;  // keeps an open choice and the focus
-    shown = next;
-    if (next === "idle") idle();
-    else if (next === "own") box.innerHTML = "";
-    else {
-      box.innerHTML = `<div class="row write-row"><button type="button" disabled>Write documents (${n})</button>
-        <span class="muted">ragpack is working on ${esc(r!.name)}. One run at a time.</span></div>`;
-    }
+    updateActive(r, host.firstElementChild as HTMLElement);
+    log.sync();
+    if (isNew) host.querySelector<HTMLElement>("#run-title")!.focus();  // the button that started it is gone; after navigation the h1 takes over
   });
 }

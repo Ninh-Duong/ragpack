@@ -25,24 +25,45 @@ def pack(sample_repo):
 
 @pytest.fixture
 def agent(monkeypatch):
-    """Claude Code replaced by agent.reply(doc_id, prompt); agent.state is what the state check reports."""
+    """Claude Code replaced by agent.reply(doc_id, prompt); agent.state is what the state check reports.
+
+    agent.prompts holds every prompt and agent.sessions one (choice, prompts) per session. With agent.lost a second
+    ask finds the session gone. agent.tokens(n) are the tokens of a session after n prompts."""
     class Agent:
-        state, hint, checks, prompts = "ready", "", [], []
+        state, hint, lost = "ready", "", False
         reply = staticmethod(lambda doc_id, prompt: GOOD)
+        tokens = staticmethod(lambda asked: None)
 
     fake = Agent()
-    fake.checks, fake.prompts = [], []
+    fake.checks, fake.prompts, fake.sessions = [], [], []
 
-    def state(writer_id):
+    def state(writer_id, choice=None):
         fake.checks.append((writer_id, threading.current_thread() is threading.main_thread()))
         return {"id": writer_id, "name": writer_id, "state": fake.state, "hint": fake.hint}
 
-    def claude_code(prompt):
-        fake.prompts.append(prompt)
-        return fake.reply(prompt.split('Write the "')[1].split('"')[0], prompt), "test-model"
+    class ClaudeCode:
+        def __init__(self, choice, on_step=None):
+            self.asked, self.on_step = [], on_step
+            fake.sessions.append((choice, self.asked))
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *error):
+            return None
+
+        def ask(self, prompt):
+            if self.asked and fake.lost:
+                raise writers.SessionLost("Claude Code ended the session.")
+            self.asked.append(prompt)
+            fake.prompts.append(prompt)
+            self.on_step("sent")
+            text = fake.reply(self.asked[0].split('Write the "')[1].split('"')[0], prompt)
+            self.on_step("receiving")
+            return writers.Answer(text, "test-model", fake.tokens(len(self.asked)))
 
     monkeypatch.setattr(writers, "state", state)
-    monkeypatch.setattr(writers, "claude_code", claude_code)
+    monkeypatch.setattr(writers, "ClaudeCode", ClaudeCode)
     return fake
 
 
@@ -60,7 +81,9 @@ def _run(pack, **kw):
 
 
 def _lines(capsys):
-    return [json.loads(line) for line in capsys.readouterr().out.strip().splitlines()]
+    """JSON lines without the progress events, which test_progress.py covers."""
+    lines = [json.loads(line) for line in capsys.readouterr().out.strip().splitlines()]
+    return [x for x in lines if x.get("event") != "progress"]
 
 
 # ---------- events and stop rules ----------
@@ -149,11 +172,17 @@ def test_unexpected_error_stops_without_showing_its_text(pack, monkeypatch):
 
 def test_bad_citations_twice_and_empty_answers_fail(pack, agent):
     first, second = _todo(pack)[:2]
-    agent.reply = lambda doc_id, prompt: {first: BAD, second: "  \n"}.get(doc_id, GOOD)
+
+    def reply(doc_id, prompt):
+        if doc_id == second:
+            raise writers.WriterFailed("Claude Code returned an empty answer.")
+        return BAD if doc_id == first else GOOD
+
+    agent.reply = reply
     results, events = _run(pack)
     assert [r["status"] for r in results[:2]] == ["failed", "failed"]
     assert results[0]["citation_errors"] and "empty answer" in results[1]["error"]
-    assert len([p for p in agent.prompts if f'Write the "{first}"' in p]) == 2
+    assert [len(asked) for _, asked in agent.sessions if f'Write the "{first}"' in asked[0]] == [2]
     assert "secret-words" not in json.dumps(events) and "999" not in json.dumps(events)
 
 
@@ -223,7 +252,8 @@ def test_scan_with_claude_code_streams_events_then_the_summary(sample_repo, agen
     assert lines[at]["total"] == len(summary["documents"]) and "elapsed" in lines[at]
     assert all(x["event"] == "document" for x in lines[at + 1:-1])
     assert not any("event" in x for x in lines[:at])
-    assert summary["pending"] == [] and {d["status"] for d in summary["documents"]} == {"written"}
+    assert [p["doc_id"] for p in summary["pending"]] == ["modules/tests"]  # not selected by default
+    assert {d["status"] for d in summary["documents"]} == {"written"}
     assert agent.checks == [("claude-code", True)]  # once, from the main thread
 
 
@@ -234,7 +264,7 @@ def test_scan_with_a_writer_that_is_not_ready(sample_repo, agent, capsys):
     lines = _lines(capsys)
     events = [x for x in lines if "event" in x]
     assert events and {(e["status"], e["error"]) for e in events} == {("skipped", "Sign in first")}
-    assert events[-1]["done"] == events[-1]["total"] == len(lines[-1]["pending"])
+    assert events[-1]["done"] == events[-1]["total"] == len(lines[-1]["pending"]) - 1  # modules/tests is not selected
     assert agent.prompts == []
 
 
@@ -381,7 +411,7 @@ def test_writer_is_stored_and_kept_on_rescan(sample_repo, pack, agent):
     (sample_repo / "Makefile").write_text("changed:\n\techo\n", encoding="utf-8")
     pk.scan(sample_repo, "quick")
     manifest = pk.load_manifest(pack)
-    assert manifest["pack_format_version"] == "1.5" and manifest["writer"] == CLAUDE
+    assert manifest["pack_format_version"] == "1.6" and manifest["writer"] == CLAUDE
     assert _entry(pack, "overview")["status"] == "stale" and _entry(pack, "overview")["writer"] == CLAUDE
     assert pk.read_document(pk.doc_path(pack, "overview"))[0]["writer"] == CLAUDE
     assert _entry(pack, "usage")["writer"] == {"kind": "agent"}
