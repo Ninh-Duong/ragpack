@@ -35,13 +35,15 @@ export interface Stream {
   done: Promise<number>;
 }
 
-/** Runs a command that prints one JSON object per line, calling onLine for each. */
-export async function stream(args: string[], onLine: (obj: any) => void): Promise<Stream> {
+/** Runs a command that prints one JSON object per line, calling onLine for each. `input` as in run. */
+export async function stream(args: string[], onLine: (obj: any) => void, input?: string): Promise<Stream> {
   const cmd = Command.create("ragpack", [...args, "--json"], { env: await sidecarEnv() });
   cmd.stdout.on("data", (line) => {
     const text = line.trim();
     if (text) onLine(JSON.parse(text));
   });
   const done = new Promise<number>((resolve) => cmd.on("close", (e) => resolve(e.code ?? 1)));
-  return { child: await cmd.spawn(), done };
+  const child = await cmd.spawn();
+  if (input !== undefined) await child.write(input + "\n");
+  return { child, done };
 }

@@ -14,6 +14,7 @@
       "identifier": "shell:allow-spawn",
       "allow": [{ "name": "ragpack", "cmd": "$RESOURCE/ragpack/ragpack.exe", "args": true }]
     },
+    "shell:allow-stdin-write",
     "shell:allow-kill"
   ]
 }
