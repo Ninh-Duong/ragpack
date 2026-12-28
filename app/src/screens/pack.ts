@@ -7,7 +7,8 @@ import { errorBox, esc, statusBadge } from "../ui";
 import { mountWrite, WriteForm } from "../write-form";
 import { activeRun, mountRun, watchRun } from "../writing";
 
-interface Show { manifest: any; documents: Record<string, { status: string; meta?: any; body?: string }>; findings: Finding[]; eval: any }
+interface Related { doc_id: string; title: string; why: string }
+interface Show { manifest: any; documents: Record<string, { status: string; meta?: any; body?: string; related?: Related[] }>; findings: Finding[]; eval: any }
 /** What the screen shows; `data` is replaced while documents are being written. */
 interface View { pack: string; data: Show; doc?: string; write?: WriteForm; show?: (id: string, quiet?: boolean) => Promise<void> }
 
@@ -31,8 +32,9 @@ function missingDoc(v: View, id: string): string {
 const docBadge = (status: string) => statusBadge(status, status === "written");
 
 const NAMES: Record<string, string> = { overview: "Overview", architecture: "Architecture", usage: "Usage", ops: "Operations",
+  concepts: "Concepts", conventions: "Conventions",
   security: "Security", tree: "Folder tree" };
-const ORDER = ["overview", "architecture", "usage", "ops", "", "security", "tree"];  // "" stands for extra pages
+const ORDER = ["overview", "concepts", "architecture", "usage", "ops", "conventions", "", "security", "tree"];  // "" stands for extra pages
 const isModule = (id: string) => id.startsWith("modules/");
 
 function docTitle(data: Show, id: string): string {
@@ -114,6 +116,13 @@ function drawRewrite(v: View, host: HTMLElement): void {
   host.innerHTML = host.dataset.html = html;
 }
 
+/** Computed when the pack is read, so it is never older than the documents. */
+function relatedDocs(v: View, related: Related[] = []): string {
+  if (!related.length) return "";
+  return `<h2>Related documents</h2><ul>${related.map((r) =>
+    `<li><a href="${esc(encodeURI(r.doc_id))}.md">${esc(docName(v.data, r.doc_id))}</a>: ${esc(r.why)}</li>`).join("")}</ul>`;
+}
+
 function documentsTab(v: View, panel: HTMLElement): void {
   const ids = docOrder(Object.keys(v.data.documents));
   const items = (some: string[]) => some.map((id) => `<li><button data-doc="${esc(id)}">
@@ -139,7 +148,7 @@ function documentsTab(v: View, panel: HTMLElement): void {
     if (!quiet) panel.querySelector("[data-error]")!.innerHTML = "";
     const doc = panel.querySelector<HTMLElement>("#doc")!;
     doc.setAttribute("aria-live", quiet ? "off" : "polite");  // a document loaded by the run is not read out
-    doc.innerHTML = d.body ? renderMarkdown(d.body, v.data.manifest.files) : missingDoc(v, id);
+    doc.innerHTML = d.body ? renderMarkdown(d.body, v.data.manifest.files) + relatedDocs(v, d.related) : missingDoc(v, id);
     doc.dataset.text = d.body ? "" : missingDoc(v, id);
     await renderMermaid(doc);
   };

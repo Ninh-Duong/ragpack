@@ -54,6 +54,7 @@ flowchart TD
 | `freshness.py` | range anchors, re-anchoring on rescan, `ragpack check` report ([freshness.md](freshness.md)) |
 | `validate.py` | Mermaid checks and claim-support warnings for `write_doc` |
 | `index.py` | chunks, embeddings, hybrid search, `llms.txt` |
+| `concepts.py` | checks the concepts a model named, draws their diagram, finds related documents ([concepts.md](concepts.md)) |
 | `evaluate.py` | `eval_check`, `eval_record` |
 | `bench.py` | offline benchmark over `bench/` samples: Recall@k, MRR, SC-004-style score, Existence Ratio (development only) |
 | `storage.py` | where packs are, their size, copies and deletion |

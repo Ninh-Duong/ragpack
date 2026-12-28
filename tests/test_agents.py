@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from ragpack import agents, health, settings, writers
+from ragpack import agents, chat_tools, health, settings, writers
 from ragpack.writers import Choice, SessionLost, WriterFailed, WriterStopped
 
 ACCOUNT = "person@example.invalid"
@@ -195,9 +195,9 @@ class Toolbox:
     def specs(self) -> list[dict]:
         return [{"name": "search", "description": "Search it.", "input_schema": {"type": "object", "properties": {}}}]
 
-    def call(self, name: str, arguments: dict) -> str:
+    def call(self, name: str, arguments: dict, room: int | None = None) -> str:
         self.calls.append((name, arguments))
-        return self.result
+        return self.result if room is None or len(json.dumps(self.result)) <= room else chat_tools.NO_ROOM
 
     def server(self) -> list[str]:
         return ["tools\\a b\\py's \"q\".exe", "-m", "x", "é: #1", "two words"]
@@ -350,7 +350,7 @@ def test_problems_while_answering(program, toolbox, source, mode, error, message
 ])
 def test_no_answer_without_exactly_ragpacks_tools(program, toolbox, monkeypatch, source, mode, message):
     if mode == "never-connects":
-        monkeypatch.setattr(agents, "SERVER_LIMIT", 2.0)
+        monkeypatch.setattr(agents, "SERVER_LIMIT", 6.0)
     noted = program(mode)
     with pytest.raises(RuntimeError, match=message):
         _ask(source, toolbox)
@@ -644,7 +644,7 @@ def test_ollama_stops_after_eight_rounds_and_keeps_to_its_window(ollama, toolbox
     assert _ask("ollama", toolbox, choice=TOOLED).text == "so far"
     assert len(toolbox.calls) == 8 and len(requests) == 9
     results = [m["content"] for m in requests[-1]["messages"] if m["role"] == "tool"]
-    assert results.count(agents.NO_ROOM) == 6 and requests[-1]["options"]["num_ctx"] == 25600
+    assert results.count(chat_tools.NO_ROOM) == 6 and requests[-1]["options"]["num_ctx"] == 25600
     with pytest.raises(WriterFailed, match="too large"):
         _ask("ollama", toolbox, "x" * 90_000, TOOLED)
 

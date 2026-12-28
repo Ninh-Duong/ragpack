@@ -2,8 +2,11 @@
 
 import hashlib
 import os
+import re
 import sys
 from pathlib import Path
+
+LEFTOVER = re.compile(r"(?P<pack>.+?)(?:\.\d+)?\.deleting")  # a pack whose deletion did not finish
 
 
 def data_dir() -> Path:
@@ -33,6 +36,15 @@ def path_hash(repo: Path) -> str:
 def pack_dir_for(repo: Path) -> Path:
     repo = repo.resolve()
     return data_dir() / "packs" / f"{repo.name}-{path_hash(repo)}"
+
+
+def beside_pack(kind: str, pack: Path) -> Path:
+    """The folder of chats or people data of a pack. Packs elsewhere can share a name, so theirs holds the path too."""
+    pack = Path(pack).resolve()
+    if pack.parent != (data_dir() / "packs").resolve():
+        return data_dir() / kind / f"{pack.name}-{path_hash(pack)}"
+    left = LEFTOVER.fullmatch(pack.name)
+    return data_dir() / kind / (left["pack"] if left else pack.name)
 
 
 def resolve_pack(arg: str | Path) -> Path:

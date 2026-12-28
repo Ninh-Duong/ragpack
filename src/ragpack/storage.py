@@ -20,7 +20,7 @@ from pathlib import Path
 
 from ragpack import ingest, jsonio, registry
 from ragpack.pack import MODEL_DOCS, SCAN_DOCS, doc_path, load_manifest, read_document, run_lock
-from ragpack.paths import data_dir, pack_dir_for, path_hash
+from ragpack.paths import LEFTOVER, beside_pack, data_dir, pack_dir_for, path_hash
 from ragpack.redact import redact_text, scrub_paths
 
 DELETING = ".deleting"
@@ -31,7 +31,6 @@ FILES = ["codemap.json", "findings.json", "findings.sarif", "sbom.cdx.json", "st
 MANIFEST = "manifest.json"
 MARKS = ("codemap.json", "chunks.jsonl", "vectors.npy", "findings.sarif", "repo_path.json")  # names only ragpack uses
 MAX_PATH = 259  # Windows programs without long path support open nothing longer
-_LEFTOVER = re.compile(r"(?P<pack>.+?)(?:\.\d+)?\.deleting")
 _WORK_FILE = re.compile("(?:" + "|".join(re.escape(n) for n in [*FILES, MANIFEST, "write-run"] if "/" not in n)
                         + r")(?:\.lock|(?:\.\d+\.\d+)?\.tmp)")
 _PACK_NAME = re.compile(r".+-[0-9a-f]{8}")
@@ -107,7 +106,7 @@ def _leftovers(pack: Path) -> list[Path]:
     """What interrupted deletions of `pack` left behind."""
     if not _in_data(pack) or not _packs().is_dir():
         return []
-    matches = ((p, _LEFTOVER.fullmatch(p.name)) for p in sorted(_packs().iterdir()))
+    matches = ((p, LEFTOVER.fullmatch(p.name)) for p in sorted(_packs().iterdir()))
     return [p for p, m in matches if m and m["pack"] == pack.name and p.is_dir()]
 
 
@@ -197,13 +196,13 @@ def info(pack: Path) -> dict:
     """PackInfo of the contract. In a folder the user chose, only ragpack's files are counted."""
     manifest, inside, unfinished = _manifest(pack), _in_data(pack), _unfinished(pack)
     size = _size(_long(pack)) if inside else sum(_size(p) for p in _own_files(_long(pack)))
-    left = _LEFTOVER.fullmatch(pack.name)
+    left = LEFTOVER.fullmatch(pack.name)
     name = manifest["repo"]["name"] if manifest else re.sub(r"-[0-9a-f]{8}$", "", left["pack"] if left else pack.name)
     return {"pack": str(pack), "repo": name, "bytes": size,
             "documents": {} if unfinished or not manifest else dict(Counter(d["status"] for d in manifest["documents"])),
             "listed": any(registry.same_path(e["pack"], pack) for e in registry.load()),
             "unfinished": unfinished, "outside": not inside, "damaged": manifest is None and not unfinished,
-            **{kind: sum(1 for _ in (data_dir() / kind / pack.name).glob(pattern))  # kept outside the pack
+            **{kind: sum(1 for _ in beside_pack(kind, pack).glob(pattern))  # kept outside the pack
                for kind, pattern in (("chats", "*.json"), ("people", "*/study.json"))}}
 
 
@@ -400,7 +399,7 @@ def delete_data(pack: Path) -> dict:
 def delete(arg: str | Path) -> dict:
     """Delete a pack, then its list entry; the entry stays when the deletion fails."""
     pack = locate(arg)
-    left = _LEFTOVER.fullmatch(pack.name) if _in_data(pack) else None
+    left = LEFTOVER.fullmatch(pack.name) if _in_data(pack) else None
     original = pack.with_name(left["pack"]) if left else pack
     entries = registry.entries_of(original)  # compared while the folder exists
     result = delete_data(pack)

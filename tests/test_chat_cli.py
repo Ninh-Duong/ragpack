@@ -2,6 +2,9 @@
 
 import io
 import json
+import os
+import subprocess
+import sys
 
 import pytest
 
@@ -37,7 +40,7 @@ def answered(monkeypatch):
 
 
 def test_a_question_from_stdin_and_its_history(pack, capsys, monkeypatch, answered):
-    monkeypatch.setattr("sys.stdin", io.StringIO('{"question": "\\u0110\\u0103ng nh\\u1eadp?"}\n'))
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps({"question": "Đăng nhập?"}) + "\n"))
     step, answer = run(capsys, "chat", pack, "--source=ollama", "--model=m", "--people")
     assert step["event"] == "step" and answer["event"] == "answer" and answer["turn"] == 0
     assert answered == [("Đăng nhập?", writers.Choice(model="m", effort=""), "ollama", True)]
@@ -134,6 +137,13 @@ def test_with_chats_removes_them_too(pack, capsys, answered):
     run(capsys, "chat", pack, "Q?", "--source", "ollama")
     run(capsys, "delete", pack, "--yes", "--with-chats")
     assert chat.chats(pack) == [] and people.load(pk.Path(pack)) is None
+
+
+def test_other_languages_go_through_a_pipe(pack):
+    env = {**os.environ, "PYTHONIOENCODING": "cp1252"}
+    out = subprocess.run([sys.executable, "-c", "import sys; from ragpack import cli; cli._utf8(); print(sys.stdin.readline())"],
+                         input="hủy đơn\n".encode(), capture_output=True, env=env, timeout=60)
+    assert out.returncode == 0 and out.stdout.decode("utf-8").strip() == "hủy đơn"
 
 
 def test_tokens_are_read_from_stdin(capsys, monkeypatch):

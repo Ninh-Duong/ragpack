@@ -150,34 +150,37 @@ def _written_concepts(pack: Path) -> dict[str, set[str]]:
             for name, text in zip(parts[1::2], parts[2::2], strict=True) if name not in (RELATIONS, ORDER)}
 
 
-def _module_links(cmap: dict, doc_id: str) -> dict[str, str]:
-    """{module document: how its module and the one of `doc_id` import each other}."""
+def _module_links(cmap: dict) -> dict[str, dict[str, str]]:
+    """{module document: {other module document: how the two import each other}}."""
     uses = {module_doc_id(m["name"]): {module_doc_id(d) for d in m.get("depends_on", [])} for m in cmap["modules"]}
-    out = dict.fromkeys(uses.get(doc_id, ()), "imported by this module")
-    for other, targets in uses.items():
-        if doc_id in targets:
-            out[other] = "imports this module" if other not in out else "imports this module and is imported by it"
+    out = defaultdict(dict)
+    for one, targets in uses.items():
+        for other in targets:
+            both = one in uses.get(other, ())
+            out[one][other] = "imports this module and is imported by it" if both else "imported by this module"
+            out[other].setdefault(one, "imports this module and is imported by it" if both else "imports this module")
     return out
 
 
-def related_docs(pack: Path, doc_id: str) -> list[dict]:
-    """Written documents linked to this one by imports between modules or by a shared concept, closest first."""
+def related(pack: Path) -> dict[str, list[dict]]:
+    """For every written document the written ones linked to it, by imports between modules or by a shared concept,
+    closest first."""
     cmap = load_json(pack, "codemap.json", {"modules": [], "files": []})
     docs = {d["id"]: set(d["citations"]) for d in load_manifest(pack)["documents"]
             if d["id"] not in SCAN_DOCS and d["status"] != "pending" and doc_path(pack, d["id"]).is_file()}
-    if doc_id not in docs:
-        return []
     names, modules = module_names(cmap), defaultdict(set)
     for path in graph.edges(cmap):
         modules[module_doc_id(module_of(path, names))].add(path)
-    concepts, links = _written_concepts(pack), _module_links(cmap, doc_id)
+    concepts, links = _written_concepts(pack), _module_links(cmap)
+    titles = {i: read_document(doc_path(pack, i))[0].get("title", i) for i in docs}
     about = {i: {name for name, files in concepts.items() if files & modules.get(i, cited)} for i, cited in docs.items()}
-    found = []
-    for other in docs:
-        shared = sorted(about[doc_id] & about[other])
-        if other != doc_id and (shared or other in links):
-            why = [links[other]] if other in links else []
-            why += [f"shares {', '.join(shared[:3])}"] if shared else []
-            found.append((other not in links, -len(shared), other, "; ".join(why)))
-    return [{"doc_id": other, "title": read_document(doc_path(pack, other))[0].get("title", other), "why": why}
-            for _, _, other, why in sorted(found)[:MAX_RELATED]]
+    out = {}
+    for one in docs:
+        found = []
+        for other in docs:
+            shared, link = sorted(about[one] & about[other]), links[one].get(other)
+            if other != one and (shared or link):
+                why = [*([link] if link else []), *([f"shares {', '.join(shared[:3])}"] if shared else [])]
+                found.append((not link, -len(shared), other, "; ".join(why)))
+        out[one] = [{"doc_id": other, "title": titles[other], "why": why} for _, _, other, why in sorted(found)[:MAX_RELATED]]
+    return out

@@ -33,8 +33,8 @@ A step starts when the one before has ended. `overview` and `architecture` get t
 
 ## Two models
 
-A light model can write the module documents while the main model writes the rest. Both use the same agent or provider, account and effort. Without a light model one model writes everything. The `writer` of each document names its model.
+A light model can write the module documents while the main model writes the rest. Both use the same agent or provider, account and effort. Without a light model one model writes everything. `ragpack scan` and `ragpack generate` take `--light-model NAME` for one run, `ragpack agents set <id> --light NAME` saves it, and the app has a field for it. The `writer` of each document names its model.
 
 ## Related documents
 
-`concepts.related_docs(pack, doc_id)` lists up to 8 written documents that belong to a document, with the reason: their modules import each other, or they cite files of the same concept. It is computed when it is asked for and never stored.
+Under every document, the app and the MCP tool `get_doc` list up to 8 written documents that belong to it, with the reason: their modules import each other, or they cite files of the same concept. It is computed when it is asked for and never stored.

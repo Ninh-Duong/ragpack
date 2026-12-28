@@ -8,7 +8,7 @@ import pytest
 from conftest import FAKE_AWS_KEY
 from test_write_run import CONCEPTS, GOOD, agent, pack  # noqa: F401 - fixtures
 
-from ragpack import agentfiles, codemap, concepts, llm, validate, writers
+from ragpack import agentfiles, cli, codemap, concepts, llm, mcp_server, validate, writers
 from ragpack import pack as pk
 from ragpack.paths import pack_dir_for
 
@@ -119,7 +119,7 @@ def test_an_old_pack_gets_the_new_documents_on_the_next_scan(sample_repo, pack):
     manifest["documents"] = [d for d in manifest["documents"] if d["id"] not in ("concepts", "conventions")]
     pk.save_manifest(pack, manifest)
     assert "concepts" not in {d["id"] for d in llm.documents(pack)}
-    assert concepts.related_docs(pack, "overview") == []
+    assert concepts.related(pack).get("overview", []) == []
     pending = [p["doc_id"] for p in pk.scan(sample_repo, "quick")["pending"]]
     assert pending[0] == "concepts" and "conventions" in pending
     assert [i.startswith("modules/") for i in pending[1:3]] == [True, True]
@@ -195,13 +195,13 @@ def test_related_documents_from_imports_and_concepts(pack):
     pk.write_doc(pack, "concepts", "Concepts", CONCEPTS)
     pk.write_doc(pack, "ops", "Ops", "See [src/app/util.py:1-2].")
     before = {p: p.read_bytes() for p in pack.rglob("*") if p.is_file()}
-    related = concepts.related_docs(pack, "modules/src-app")
+    related = concepts.related(pack)["modules/src-app"]
     assert related[0] == {"doc_id": "modules/tests", "title": "Modules/Tests", "why": "imports this module"}
     assert {"doc_id": "ops", "title": "Ops", "why": "shares Helper"} in related
     assert {"doc_id": "concepts", "title": "Concepts", "why": "shares Helper, Runner"} in related
     assert "overview" not in {r["doc_id"] for r in related}
-    assert concepts.related_docs(pack, "modules/tests")[0]["why"] == "imported by this module"
-    assert concepts.related_docs(pack, "usage") == concepts.related_docs(pack, "nope") == []  # pending, unknown
+    assert concepts.related(pack)["modules/tests"][0]["why"] == "imported by this module"
+    assert "usage" not in concepts.related(pack)  # pending, unknown
     assert before == {p: p.read_bytes() for p in pack.rglob("*") if p.is_file()}
 
 
@@ -233,3 +233,17 @@ def test_skill_replaces_itself_but_no_other_skill(pack, tmp_path):
     with pytest.raises(ValueError, match="another SKILL.md"):
         agentfiles.write_skill(pack, tmp_path)
     assert "mine" in path.read_text(encoding="utf-8")
+
+
+def test_skill_command_and_related_in_show_and_get_doc(pack, tmp_path, capsys):
+    pk.write_doc(pack, "conventions", "Conventions", RULES)
+    pk.write_doc(pack, "concepts", "Concepts", CONCEPTS)
+    pk.write_doc(pack, "modules/src-app", "App", GOOD)
+    cli.main(["skill", str(pack), "--out", str(tmp_path), "--json"])
+    assert json.loads(capsys.readouterr().out) == {"path": str(tmp_path / "SKILL.md")}
+    cli.main(["show", str(pack), "--json"])
+    docs = json.loads(capsys.readouterr().out)["documents"]
+    assert docs["modules/src-app"]["related"][0]["doc_id"] == "concepts" and "related" not in docs["usage"]
+    text = mcp_server.get_doc(str(pack), "modules/src-app")
+    assert "## Related documents\n\n- concepts (Concepts): shares " in text
+    assert "Related" not in mcp_server.get_doc(str(pack), "tree")

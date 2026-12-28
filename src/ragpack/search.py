@@ -7,12 +7,14 @@ embedding the code of a large repository takes minutes. The file stays on this c
 import hashlib
 import json
 import re
+import unicodedata
 from collections import defaultdict
 from pathlib import Path
 
 from ragpack import graph, index, ingest, sql
 from ragpack import pack as pk
 from ragpack.codemap import NO_CONTENT, module_names, module_of
+from ragpack.freshness import parse
 from ragpack.redact import lines_of, mask_personal, redact_text
 from ragpack.tokens import budget_hits
 from ragpack.validate import STOP
@@ -107,9 +109,9 @@ def _stored(pack: Path) -> list[dict]:
     return [json.loads(line) for line in p.read_text(encoding="utf-8").split("\n") if line] if p.is_file() else []
 
 
-def code_chunks(pack: Path) -> list[dict]:
-    """The stored code as chunks like those of index.load_chunks, each with a first line that says where it is from."""
-    names = module_names(pk.load_json(pack, "codemap.json", {}))
+def code_chunks(pack: Path, names: set[str]) -> list[dict]:
+    """The stored code as chunks like those of index.load_chunks, each with a first line that says where it is from.
+    `names`: the modules of the code map."""
     out = []
     for f in _stored(pack):
         path, module = f["path"], module_of(f["path"], names)
@@ -123,7 +125,8 @@ def code_chunks(pack: Path) -> list[dict]:
 # ---------- search ----------
 
 def _load(pack: Path) -> dict:
-    chunks, cmap = code_chunks(pack), pk.load_json(pack, "codemap.json", {"files": [], "modules": []})
+    cmap = pk.load_json(pack, "codemap.json", {"files": [], "modules": []})
+    chunks = code_chunks(pack, module_names(cmap))
     return {**index._postings([index.tokens(c["text"]) for c in chunks]), "chunks": chunks, "cmap": cmap,
             "names": module_names(cmap), "edges": graph.edges(cmap), "importers": graph.importers(cmap),
             "guessed": {(f["path"], t) for f in cmap["files"] for t in f.get("inferred_imports", [])}}
@@ -134,8 +137,14 @@ def _code(pack: Path) -> dict:
     return index._cached(("code", str(Path(pack).resolve())), stamp, lambda: _load(pack))
 
 
+def scanned_text(pack: Path, path: str, start: int, end: int) -> str:
+    """The stored chunks of a file that touch these lines, as they were at the scan."""
+    return "\n".join(text for f in _stored(pack) if f["path"] == path
+                     for a, b, _, text in f["chunks"] if a <= end and start <= b)
+
+
 def _file(cite: str) -> str:
-    return re.sub(r":\d+(?:-\d+)?$", "", cite)
+    return parse(cite)[0]
 
 
 def _wanted(chunk: dict, kind: str | None, module: str | None, names: set[str]) -> bool:
@@ -150,7 +159,7 @@ def _wanted(chunk: dict, kind: str | None, module: str | None, names: set[str]) 
 
 def _key_words(query: str) -> str:
     """The query without words that every question has; they match comments, not code."""
-    words = [w for w in re.findall(r"[^\W_]+|_", query) if w.lower() not in QUESTION_WORDS]
+    words = [w for w in re.findall(r"[^\W_]+|_", unicodedata.normalize("NFC", query)) if w.lower() not in QUESTION_WORDS]
     return " ".join(words) or query
 
 
@@ -261,6 +270,8 @@ def related(pack: Path, name: str) -> dict:
     """Where an object or a file is defined, what it uses and what uses it.
 
     `certain` is false for a link that was a guess between equal names, and for a file that only holds the word."""
+    if not name.strip():
+        raise ValueError("name must not be empty")
     code = _code(pack)
     defined = _definitions(code["cmap"], name)
     homes = list(dict.fromkeys(d["path"] for d in defined if d["kind"] != "table change"))

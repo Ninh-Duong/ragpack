@@ -52,6 +52,8 @@ def test_agents_set(account, capsys):
     saved = _json(capsys, "agents", "set", "claude-code", "--profile", account, "--model", "opus", "--effort", "high")
     assert saved == {"profile": account, "model": "opus", "effort": "high", "light": ""} == settings.agent("claude-code")
     assert _json(capsys, "agents", "set", "claude-code", "--profile", "") == {**saved, "profile": ""}
+    assert _json(capsys, "agents", "set", "claude-code", "--light=sonnet") == {**saved, "profile": "", "light": "sonnet"}
+    assert _json(capsys, "agents", "set", "claude-code", "--light=")["light"] == ""
     for args, text in ((["set", "gpt"], "gpt"), (["set"], "name the agent"), (["--effort", "low"], "agents set"),
                        (["set", "claude-code", "--effort", "ultra"], "effort"),
                        (["set", "claude-code", "--profile", "no-such-folder"], "profile")):

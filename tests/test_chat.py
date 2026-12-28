@@ -78,6 +78,28 @@ def test_tools_hide_secrets(pack, tmp_path):
     assert "REDACTED" in text and FAKE_AWS_KEY not in text + (tmp_path / "ledger").read_text(encoding="utf-8")
 
 
+def test_an_unreadable_file_does_not_show_a_local_path(pack, sample_repo, tmp_path):
+    (sample_repo / "README.md").unlink()
+    (sample_repo / "README.md").mkdir()
+    text = Toolbox(pack, tmp_path / "ledger").call("read_file", {"path": "README.md"})
+    assert text == "error: this file cannot be read any more"
+
+
+def test_the_ledger_only_holds_what_was_returned(pack, tmp_path, monkeypatch):
+    box = Toolbox(pack, tmp_path / "ledger")
+    assert box.call("read_file", {"path": "README.md"}, room=5) == chat_tools.NO_ROOM and read_ledger(box.ledger) == []
+    monkeypatch.setattr(chat_tools, "MAX_RESULT", 60)
+    text = box.call("search", {"queries": ["Converter helper"], "kind": "code"})
+    shown = [line[4:].split(" ")[0] for line in text.split("\n") if line.startswith("### ")]
+    assert read_ledger(box.ledger)[0]["titles"] == shown
+
+
+def test_findings_about_secrets_are_not_masked_away(pack, tmp_path):
+    pk.jsonio.write_json(pack / "findings.json", [{"severity": "high", "type": "secret", "rule": "generic-api-key",
+                                                   "path": "config.py", "line": 1}])
+    assert "[config.py:1] high, secret, generic-api-key" in Toolbox(pack, tmp_path / "l").call("get_findings", {})
+
+
 def test_calls_are_limited(pack, tmp_path, monkeypatch):
     monkeypatch.setattr(chat_tools, "MAX_CALLS", 1)
     box = Toolbox(pack, tmp_path / "ledger")
@@ -132,6 +154,7 @@ LEDGER = [{"tool": "search", "arguments": {}, "titles": [], "sources": [["src/ap
     "See [src/app/main.py] for `main`.",
     "**`Converter`** does it.\n\n" + GOOD,  # a summary of what the next sentence shows
     "Hàm `helper` nhân đôi giá trị [src/app/util.py:1-2].",
+    "It reads `Converter[0:10]` [and/or] more [src/app/main.py:4-6].",  # no sources, only brackets
 ])
 def test_grounded_answers_pass(pack, text):
     assert chat.check(text, LEDGER, pack) == []
@@ -146,6 +169,11 @@ def test_grounded_answers_pass(pack, text):
     ("It uses load_settings here [src/app/main.py:4-6].", "load_settings"),
     (GOOD + "\n\nThen `helper` runs.", "no source is given"),
     ("It works well.", "the answer names no source"),
+    ("`[dbo].[NoSuchTable]` holds it [src/app/main.py:4-6].", "NoSuchTable"),
+    ("`Nope.convert` makes it upper case [src/app/main.py:4-6].", "Nope"),
+    ("`Convert` does it [src/app/main.py:4-4].", "Convert"),  # only a part of the name Converter
+    ("## Billing\n`NoSuchThing` bills [src/app/main.py:4-6].", "NoSuchThing"),
+    (GOOD + "\n\nThe OrderService bills it.", "no source is given"),
 ])
 def test_wrong_statements_are_found(pack, text, reason):
     assert any(reason in p["reason"] for p in chat.check(text, LEDGER, pack))
@@ -153,6 +181,25 @@ def test_wrong_statements_are_found(pack, text, reason):
 
 def test_sources_of_earlier_answers_can_be_cited_again(pack):
     assert chat.check("Run it [Makefile:4-5].", LEDGER, pack, [["Makefile", 4, 5]]) == []
+
+
+def test_other_forms_of_a_source_are_understood():
+    assert chat._tidy("A [`a/b.py:1-2`] b [`a/b.py`:3] c [a/b.py:1–9] d [a/b.py:1,5-6].") == (
+        "A [a/b.py:1-2] b [a/b.py:3] c [a/b.py:1-9] d [a/b.py:1] [a/b.py:5-6].")
+    assert chat._tidy("`[dbo].[T]` and `x[1:2]`") == "`[dbo].[T]` and `x[1:2]`"
+
+
+def test_a_path_with_brackets_can_be_cited():
+    known = {"app/[id]/page.py": 9}
+    assert chat._cites("It is there [app/[id]/page.py:1-2].", known) == ["app/[id]/page.py:1-2"]
+
+
+def test_lines_of_a_changed_file_count_as_the_tools_showed_them(pack, sample_repo):
+    main = sample_repo / "src/app/main.py"
+    ledger = [{"tool": "read_file", "arguments": {}, "titles": [], "sources": [["src/app/main.py", 1, 30]]}]
+    main.write_text("\n" * 25 + "def added():\n    pass\n", encoding="utf-8")
+    assert chat.check("`added` is new [src/app/main.py:26-27].", ledger, pack) == []
+    assert chat.check("`Converter` was there [src/app/main.py:4-6].", ledger, pack) == []
 
 
 # ---------- one question ----------
@@ -174,6 +221,14 @@ def test_a_follow_up_gets_the_earlier_turns(pack, model):
     second = chat.answer(pack, "And who calls it?", CHOICE, "ollama", first["chat_id"])
     assert second["turn"] == 1 and "Earlier question: What does it do?" in fake.prompts[1] and GOOD in fake.prompts[1]
     assert [c["source"] for c in chat.chats(pack)] == ["ollama"]
+
+
+def test_answers_about_people_are_not_sent_when_the_switch_is_off(pack, model):
+    fake = model(([SEARCH], GOOD + "\n\nAnn knows it best."), ([SEARCH], GOOD), ([SEARCH], GOOD))
+    chat_id = chat.answer(pack, "Who?", CHOICE, "claude-api", people=True)["chat_id"]
+    chat.answer(pack, "Why?", CHOICE, "claude-api", chat_id)
+    chat.answer(pack, "And?", CHOICE, "claude-api", chat_id, people=True)
+    assert "Ann" not in fake.prompts[1] and "Ann" in fake.prompts[2]
 
 
 def test_a_wrong_answer_is_corrected_once(pack, model):
@@ -243,6 +298,31 @@ def test_chats_are_rated_and_deleted(pack, model):
     assert [c["id"] for c in chat.chats(pack)] == [b]
     chat.delete(pack)
     assert chat.chats(pack) == [] and not chat._folder(pack).exists()
+
+
+def test_packs_with_the_same_name_do_not_share_chats(tmp_path):
+    from ragpack.paths import beside_pack, data_dir
+    assert beside_pack("chats", tmp_path / "a" / "p") != beside_pack("chats", tmp_path / "b" / "p")
+    packs = data_dir() / "packs"
+    assert beside_pack("chats", packs / "p.2.deleting") == beside_pack("chats", packs / "p") == data_dir() / "chats" / "p"
+
+
+def test_a_bad_question_file_costs_nothing(pack, model, tmp_path):
+    fake, file = model(), tmp_path / "q.json"
+    for item in ({"question": " "}, {"question": "Q?", "evidence": [1]}):
+        file.write_text(json.dumps([{"question": "Good?", "evidence": None}, item]), encoding="utf-8")
+        with pytest.raises(ValueError):
+            chat.evaluate(pack, "claude-api", CHOICE, file)
+    assert fake.prompts == []
+
+
+def test_a_follow_up_is_evaluated_with_its_chat(pack, model):
+    fake = model(([SEARCH], GOOD), ([SEARCH], GOOD), ([SEARCH], GOOD))
+    chat_id = chat.answer(pack, "What does it do?", CHOICE, "claude-api")["chat_id"]
+    chat.answer(pack, "And who calls it?", CHOICE, "claude-api", chat_id)
+    chat.rate(pack, chat_id, 1, "wrong")
+    report = chat.evaluate(pack, "claude-api", CHOICE)
+    assert "Earlier question: What does it do?" in fake.prompts[2] and "turns" not in report["items"][0]
 
 
 def test_evaluation_asks_wrong_answers_and_a_file_again(pack, model, tmp_path):

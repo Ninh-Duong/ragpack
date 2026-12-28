@@ -1,6 +1,7 @@
 """Command line: ragpack <command> [options]. Exit 0 ok, 1 user error, 2 internal failure."""
 
 import argparse
+import contextlib
 import json
 import re
 import sys
@@ -59,7 +60,7 @@ def _agent_choice(args, writer: str):
     from ragpack import writers
     flags = (args.agent_profile, args.agent_model, args.effort)
     if writer in writers.AGENTS:
-        return writers.choice(writer, *flags)
+        return writers.choice(writer, *flags, args.light_model)
     if any(f is not None for f in flags):
         raise ValueError("--agent-profile, --agent-model and --effort need --writer claude-code")
     return None
@@ -90,7 +91,8 @@ def _generate(args, pack: Path, writer: str, choice, docs: list[str], progress) 
     from ragpack import llm
     provider, model, kw = _model_args(args) if writer == "own-model" else (writer, None, {})
     try:
-        return llm.generate(pack, provider, model, _emit if args.progress else None, docs, choice, progress, **kw)
+        return llm.generate(pack, provider, model, _emit if args.progress else None, docs, choice, progress,
+                            choice.light if choice else args.light_model, **kw)
     except KeyboardInterrupt:
         _end_process()
         raise
@@ -223,6 +225,13 @@ def cmd_documents(args):
     _print(args, rows, "\n".join([*lines, f"x: written by default, {total:,} input tokens (estimate)"]))
 
 
+def cmd_skill(args):
+    from ragpack import agentfiles
+    from ragpack.paths import resolve_pack
+    path = str(agentfiles.write_skill(resolve_pack(args.pack), args.out))
+    _print(args, {"path": path}, f"Wrote {path}")
+
+
 def _agent_row(agent_id: str) -> dict:
     from ragpack import settings, writers
     return {"id": agent_id, "name": writers.WRITERS[agent_id][0], "provider": PROVIDERS[agent_id], "single_account": False,
@@ -233,13 +242,13 @@ def _agent_text(a: dict) -> str:
     signed = {True: "signed in", False: "not signed in", None: "sign-in unknown"}
     d = a["defaults"]
     lines = [f"{a['id']}: {a['name']} ({a['provider']})", f"  defaults: profile {d['profile'] or 'default account'}, "
-             f"model {d['model'] or 'default'}, effort {d['effort']}"]
+             f"model {d['model'] or 'default'}, effort {d['effort']}, modules by {d['light'] or 'the same model'}"]
     return "\n".join(lines + [f"  {p['name']}: {signed[p['signed_in']]} {p['path']}".rstrip() for p in a["profiles"]])
 
 
 def cmd_agents(args):
     from ragpack import settings, writers
-    flags = (args.profile, args.model, args.effort)
+    flags = (args.profile, args.model, args.effort, args.light)
     if args.action == "set":
         if not args.agent:
             raise ValueError("name the agent: ragpack agents set <id>")
@@ -247,7 +256,7 @@ def cmd_agents(args):
         _print(args, r, json.dumps(r, indent=1))
         return
     if any(f is not None for f in flags):
-        raise ValueError("--profile, --model and --effort need: ragpack agents set <id>")
+        raise ValueError("--profile, --model, --effort and --light need: ragpack agents set <id>")
     r = {"default": settings.load()["writer"], "agents": [_agent_row(i) for i in writers.AGENTS]}
     _print(args, r, "\n".join([f"Default: {r['default'] or 'not chosen'}", *map(_agent_text, r["agents"])]))
 
@@ -411,16 +420,17 @@ def cmd_settings(args):
 
 
 def cmd_show(args):
+    from ragpack.concepts import related
     from ragpack.pack import doc_path, load_json, load_manifest, read_document
     from ragpack.paths import resolve_pack
     pack = resolve_pack(args.pack)
-    manifest = load_manifest(pack)
-    docs = {}
+    manifest, links, docs = load_manifest(pack), related(pack), {}
     for d in manifest["documents"]:
         p = doc_path(pack, d["id"])
         docs[d["id"]] = {"status": d["status"]}
         if p.is_file():
             docs[d["id"]]["meta"], docs[d["id"]]["body"] = read_document(p)
+            docs[d["id"]]["related"] = links.get(d["id"], [])
     _print(args, {"manifest": manifest, "documents": docs, "findings": load_json(pack, "findings.json", []),
                   "eval": load_json(pack, "eval/report.json")})
 
@@ -610,6 +620,7 @@ def _agent_commands(add) -> None:
     a.add_argument("--profile", help='folder of the account; "" for the default account')
     a.add_argument("--model", help='"" for the default model of the agent')
     a.add_argument("--effort", help="low, medium, high, xhigh or max")
+    a.add_argument("--light", metavar="NAME", help='lighter model for module documents; "" for the same model')
     a.set_defaults(func=cmd_agents)
     u = add("usage", help="what is left of the plan, and the models of the agent; starts no model request")
     u.add_argument("agent")
@@ -621,6 +632,10 @@ def _agent_commands(add) -> None:
     d = add("documents", help="documents a model writes, with their estimated input tokens")
     d.add_argument("pack")
     d.set_defaults(func=cmd_documents)
+    k = add("skill", help="write a SKILL.md with the commands and conventions of the repository")
+    k.add_argument("pack")
+    k.add_argument("--out", type=Path, required=True, metavar="FOLDER")
+    k.set_defaults(func=cmd_skill)
 
 
 def _writer_flags(p) -> None:
@@ -629,6 +644,7 @@ def _writer_flags(p) -> None:
                    help='account of the agent, for this run; default: saved profile, "" for the default account')
     p.add_argument("--agent-model", metavar="NAME", help='model of the agent, for this run; "" for its default model')
     p.add_argument("--effort", help="effort of the agent, for this run: low, medium, high, xhigh or max")
+    p.add_argument("--light-model", metavar="NAME", help='model for module documents, for this run; "" for the same model')
     p.add_argument("--docs", metavar="default|all|ID,ID",
                    help="documents to write; default: pending and stale ones without modules of tests, docs, specs and "
                         "hidden folders; all: every pending and stale one; ids: these, also when already written")
@@ -705,7 +721,16 @@ def parser() -> argparse.ArgumentParser:
     return p
 
 
+def _utf8() -> None:
+    """Pipes of Windows use the code page of the computer, which cannot hold every language."""
+    for stream in (sys.stdin, sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure") and not stream.isatty():
+            with contextlib.suppress(OSError, ValueError):  # already read, or closed
+                stream.reconfigure(encoding="utf-8")
+
+
 def main(argv: list[str] | None = None) -> int:
+    _utf8()
     args = parser().parse_args(argv)
     try:
         return args.func(args) or 0  # a command may return its own exit code (check --exit-code)

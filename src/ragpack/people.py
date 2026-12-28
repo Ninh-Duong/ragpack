@@ -20,7 +20,7 @@ from pathlib import Path
 
 from ragpack import codemap, ingest, jsonio, storage
 from ragpack.pack import CITATION, check_citations, load_json, now, repo_root
-from ragpack.paths import data_dir
+from ragpack.paths import beside_pack
 from ragpack.redact import mask_personal, redact_text, scrub_paths
 from ragpack.writers import Answer
 
@@ -81,12 +81,8 @@ def _log(repo: Path) -> list[dict]:
 
 
 def _module(path: str, names: Collection[str]) -> str | None:
-    """The deepest folder of the path that is a module; None when its module does not exist any more."""
-    parts = path.split("/")
-    for i in range(len(parts) - 1, 0, -1):
-        if (folder := "/".join(parts[:i])) in names:
-            return folder
-    name = codemap.module_of(path)
+    """None when the module of the file does not exist any more."""
+    name = codemap.module_of(path, names)
     return name if name in names else None
 
 
@@ -131,7 +127,7 @@ def scan(repo: Path, cmap: dict) -> dict:
 
 def _folder(pack: Path, person_id: str | None = None) -> Path:
     """People data of a pack, or of one person in it. An id is checked, so it can never lead out of the folder."""
-    folder = data_dir() / "people" / Path(pack).resolve().name
+    folder = beside_pack("people", pack)
     if person_id is None:
         return folder
     if not isinstance(person_id, str) or not PERSON_ID.fullmatch(person_id):

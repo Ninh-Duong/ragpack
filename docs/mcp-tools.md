@@ -24,12 +24,12 @@ sequenceDiagram
 | Tool | Purpose |
 |---|---|
 | `scan(repo, profile="standard")` | deterministic scan (`quick`, `standard` or `deep`, see [scan-profiles.md](scan-profiles.md)); returns pending documents with a brief each (steered by `ragpack.toml`, see [ragpack-toml.md](ragpack-toml.md)) and `steering_warnings` |
-| `get_doc(pack, doc_id)` | a pack document as Markdown: `tree` (folder tree, module dependency graph, most imported files), `security`, `overview`, `architecture`, `usage`, `ops`, `modules/<name>`, `pages/<id>`; ids outside the manifest are refused, pending documents give an error |
+| `get_doc(pack, doc_id)` | a pack document as Markdown: `tree` (folder tree, module dependency graph, most imported files), `security`, `overview`, `concepts`, `architecture`, `usage`, `ops`, `conventions`, `modules/<name>`, `pages/<id>`, with its related documents at the end; ids outside the manifest are refused, pending documents give an error |
 | `get_tree(pack)` | deprecated alias of `get_doc(pack, "tree")`; removed in the next release |
 | `get_codemap(pack, module=None, offset=0, limit=200)` | modules (with `depends_on`), or files of one module with symbols and `imports`, one page at a time: `{items, total, offset, next_offset}` (limit 1–1000; `next_offset` is null on the last page) |
 | `read_file(pack, path, start=1, end=None, max_tokens=None)` | redacted, numbered lines (max 400 per call; with `max_tokens`, whole lines within the budget and a note with the next start line) |
 | `get_findings(pack, min_severity="low")` | security findings |
-| `write_doc(pack, doc_id, title, body)` | save a document (secret-redacted); returns `ok`, `citation_errors`, `inferred_items`, `redacted_lines`, `diagram_errors` (Mermaid that cannot render; the document is not saved and the messages are also in `citation_errors`), `diagram_warnings` and `support_warnings` (cited sentences sharing no words with their lines; never blocking). Stores range anchors so rescans track freshness per cited range, see [freshness.md](freshness.md) |
+| `write_doc(pack, doc_id, title, body)` | save a document (secret-redacted); the body of `concepts` is JSON, see [concepts.md](concepts.md); returns `ok`, `citation_errors`, `inferred_items`, `redacted_lines`, `diagram_errors` (Mermaid that cannot render; the document is not saved and the messages are also in `citation_errors`), `diagram_warnings` and `support_warnings` (cited sentences sharing no words with their lines; never blocking). Stores range anchors so rescans track freshness per cited range, see [freshness.md](freshness.md) |
 
 ## Using a pack
 

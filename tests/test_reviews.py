@@ -220,7 +220,7 @@ def test_hanging_large_and_unreachable_server(server, monkeypatch):
 @pytest.mark.parametrize("token", ["", " ", "made up", "made\nup", "m\u00e4de"])
 def test_bad_token_is_not_sent_or_shown(server, token):
     with pytest.raises(ReviewError) as e:
-        reviews.me(GITHUB, token)
+        reviews.author(GITHUB, "0123abc", token)
     assert server.seen == [] and (not token.strip() or token not in str(e.value))
     with pytest.raises(ReviewError, match="account name"):
         reviews.comments(GITHUB, " ", TOKEN)

@@ -42,6 +42,13 @@ def _files(hits):
     return [h["citations"][0].split(":")[0] for h in hits]
 
 
+def test_decomposed_words_and_empty_names(shop):
+    import unicodedata
+    assert search._key_words(unicodedata.normalize("NFD", "đơn")) == "đơn"
+    with pytest.raises(ValueError, match="empty"):
+        search.related(shop, " ")
+
+
 def test_words_of_any_language_with_and_without_accents():
     assert index.tokens("getUserName redacted") == ["get", "user", "name", "redact"]  # as before
     assert {"đăng", "dang", "nhập", "nhap"} <= set(index.tokens("Đăng nhập"))

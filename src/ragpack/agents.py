@@ -25,7 +25,6 @@ from ragpack import health, settings, usage, writers
 from ragpack.writers import Answer, Choice, SessionLost, WriterFailed, WriterStopped
 
 SERVER = "ragpack-chat"  # not "ragpack": the user can have a server with that name
-SOURCES = ("claude-code", "antigravity", "codex", "claude-api", "ollama")
 SERVER_LIMIT = 45.0  # seconds until an agent has connected ragpack's tool server
 ROUNDS = 8  # rounds of tool calls for one prompt, where ragpack runs the loop
 TRY_CODEX = "RAGPACK_TRY_CODEX"
@@ -531,7 +530,9 @@ class _Loop:
             if not calls:
                 break
             steps.reset()
-            results = [(call, name, self._call(name, arguments)) for call, name, arguments in calls]
+            results = []
+            for call, name, arguments in calls:
+                results.append((call, name, self._call(name, arguments, results)))
             alive()
             text, calls = self._sender.send(results, done == ROUNDS, alive)
         if not text.strip():
@@ -539,10 +540,11 @@ class _Loop:
         self._usable = True
         return Answer(text.strip(), self._sender.model, self._sender.tokens)
 
-    def _call(self, name: str, arguments: object) -> str:
+    def _call(self, name: str, arguments: object, results: list) -> str:
         if not isinstance(arguments, dict):
             return "error: the arguments must be an object"
-        return _sendable(self._toolbox.call(name, arguments))
+        room = {"room": self._sender.room(results)} if hasattr(self._sender, "room") else {}
+        return _sendable(self._toolbox.call(name, arguments, **room))
 
 
 def _sendable(text: str) -> str:
@@ -658,7 +660,6 @@ def _claude_api_source() -> dict:
 
 OLLAMA = "Ollama"
 OLLAMA_CHARS = 80_000  # what fits into the largest window of llm.ollama_context; Ollama cuts the rest without an error
-NO_ROOM = "error: no room for this result. Answer from what you have."
 
 
 def _ollama_host() -> tuple[str, str, bool]:
@@ -732,6 +733,10 @@ class _Ollama:
     def _size(self) -> int:
         return len(json.dumps([self._messages, self._tools], ensure_ascii=False))
 
+    def room(self, results: list) -> int:
+        """Characters that the next tool result may have, after the results of this round."""
+        return OLLAMA_CHARS - self._size() - sum(len(json.dumps(text, ensure_ascii=False)) for *_, text in results)
+
     def send(self, content: str | list, final: bool, alive: Callable) -> tuple[str, list]:
         from ragpack.llm import ollama_context
         if isinstance(content, str):
@@ -739,9 +744,7 @@ class _Ollama:
             if self._size() > OLLAMA_CHARS:
                 raise WriterFailed("The text is too large for Ollama. Ask a shorter question or start a new chat.")
         else:
-            for _call, name, text in content:
-                fits = self._size() + len(json.dumps(text, ensure_ascii=False)) <= OLLAMA_CHARS
-                self._messages.append({"role": "tool", "tool_name": name, "content": text if fits else NO_ROOM})
+            self._messages += [{"role": "tool", "tool_name": name, "content": text} for _call, name, text in content]
         body = {"model": self.model, "messages": self._messages, "stream": True,
                 "options": {"num_ctx": ollama_context(" " * self._size())}, **({} if final else {"tools": self._tools})}
         try:
@@ -802,6 +805,7 @@ CHECKS = {  # name, provider, check
     "claude-api": ("Claude API", "Anthropic", _claude_api_source),
     "ollama": (OLLAMA, "", _ollama_source),
 }
+SOURCES = tuple(CHECKS)
 
 
 def provider(source_id: str) -> str:
@@ -824,7 +828,9 @@ def sources(on_source: Callable[[dict], None] | None = None, only: str | None = 
     """Check all sources, or one, at the same time and list their models. No prompt is sent.
 
     on_source gets each result as it arrives, on the calling thread."""
-    ids = _known(only) if only else SOURCES
+    if only:
+        _known(only)
+    ids = (only,) if only else SOURCES
     writers._handle_terminate()  # only possible on this thread
     results = {}
     with ThreadPoolExecutor(len(ids)) as pool:
@@ -836,10 +842,9 @@ def sources(on_source: Callable[[dict], None] | None = None, only: str | None = 
     return [results[source_id] for source_id in ids]
 
 
-def _known(source_id: str) -> tuple[str]:
+def _known(source_id: str) -> None:
     if source_id not in SOURCES:
         raise ValueError(f"unknown source {source_id!r}; use one of {', '.join(SOURCES)}")
-    return (source_id,)
 
 
 def _open(source_id: str, choice: Choice, instructions: str, toolbox, on_step: Callable[[str], None]):

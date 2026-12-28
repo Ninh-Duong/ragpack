@@ -123,7 +123,7 @@ def test_module_document_rule_kept(sample_repo):
     assert _entry(pack, module)["status"] == "stale"
 
 
-def test_rescan_with_anchors_reads_each_file_once(sample_repo, monkeypatch):
+def test_rescan_with_anchors_reads_a_changed_file_once_and_again_for_its_code(sample_repo, monkeypatch):
     import builtins
     import io
     _setup(sample_repo)
@@ -137,7 +137,8 @@ def test_rescan_with_anchors_reads_each_file_once(sample_repo, monkeypatch):
     monkeypatch.setattr(io, "open", counted_open)
     monkeypatch.setattr(builtins, "open", counted_open)
     pk.scan(sample_repo, "quick")
-    assert reads[(sample_repo / MAIN).resolve()] == 1
+    assert reads[(sample_repo / MAIN).resolve()] == 2
+    assert max(n for path, n in reads.items() if path.is_relative_to(sample_repo) and path.name != "main.py") <= 1
 
 
 def test_find_range_prefers_nearest_match():

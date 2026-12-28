@@ -70,7 +70,7 @@ ragpack documents <repo or pack>                  # documents with their estimat
 ragpack generate <repo or pack> --agent-model opus --effort high --docs overview,modules/api
 ```
 
-`--agent-profile`, `--agent-model` and `--effort` are for one run. `--docs` takes `default` (as in the app), `all` or a list of ids.
+`--agent-profile`, `--agent-model`, `--effort` and `--light-model` (for module documents) are for one run. `--docs` takes `default` (as in the app), `all` or a list of ids.
 
 With no writer saved, `ragpack scan` uses the own model when Settings names one. `ragpack eval` always uses the own model.
 

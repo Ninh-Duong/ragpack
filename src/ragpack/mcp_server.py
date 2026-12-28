@@ -15,8 +15,9 @@ server = MCPServer(
     instructions=(
         "ragpack builds a RAG Pack for a local git repository. Workflow: call scan(repo), then for "
         "each pending document read get_codemap/get_doc(pack, 'tree')/read_file and call write_doc with "
-        "cited Markdown ([path:start-end] after each fact); fix any citation_errors it returns. Then "
-        "call build_index and use query to answer questions about the repository. Before or after "
+        "cited Markdown ([path:start-end] after each fact; the brief of concepts asks for JSON instead); "
+        "fix any citation_errors it returns. Then call build_index and use query to answer questions about "
+        "the repository. Before or after "
         "editing code, impact(pack) lists the changed files, the modules and documents they affect and "
         "the files that import them. The write-pending-docs prompt walks through the whole workflow."
     ),
@@ -47,13 +48,16 @@ def _doc_text(pack: Path, doc_id: str) -> str:
     path = pk.doc_path(pack, doc_id)
     if not path.is_file():
         raise ValueError(f"document {doc_id!r} is pending: write it with write_doc first")
-    return pk.read_document(path)[1]
+    from ragpack import concepts
+    rows = [f"- {r['doc_id']} ({r['title']}): {r['why']}" for r in concepts.related(pack).get(doc_id, [])]
+    return pk.read_document(path)[1] + ("\n\n## Related documents\n\n" + "\n".join(rows) + "\n" if rows else "")
 
 
 @server.tool()
 def get_doc(pack: str, doc_id: str) -> str:
     """A pack document as Markdown: tree (annotated folder tree, module dependency graph, most imported
-    files), security, overview, architecture, usage, ops, modules/<name> or pages/<id>."""
+    files), security, overview, concepts, architecture, usage, ops, conventions, modules/<name> or pages/<id>.
+    Related documents are listed at the end."""
     return _out(_doc_text(resolve_pack(pack), doc_id))
 
 
@@ -113,7 +117,8 @@ def get_findings(pack: str, min_severity: str = "low") -> str:
 @server.tool()
 def write_doc(pack: str, doc_id: str, title: str, body: str) -> str:
     """Save a pending document. Cite sources as [path:start-end]; returns citation_errors to fix
-    (diagram_errors included) and diagram_warnings / support_warnings to review."""
+    (diagram_errors included) and diagram_warnings / support_warnings to review. The body of concepts is
+    the JSON object that its brief describes."""
     return _out(pk.write_doc(resolve_pack(pack), doc_id, title, body))
 
 
@@ -206,7 +211,8 @@ WRITE_PENDING = """Build the RAG Pack of the repository at {repo}.
 3. For each pending document, in order: read the files its brief names with read_file (use max_tokens on
    large files), then call write_doc(pack, doc_id, title, body). Put a citation [path:start-end] after every
    fact, using the line numbers read_file shows. If write_doc returns citation_errors, fix them and call it
-   again. Do not invent facts you did not read; say what is unknown.
+   again. The body of concepts is the JSON object that its brief describes. Do not invent
+   facts you did not read; say what is unknown.
 4. When no document is pending, call build_index(pack).
 5. Check one answer: query(pack, "<a question the docs should answer>") and confirm the hit cites real files.
 """
