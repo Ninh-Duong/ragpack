@@ -1,12 +1,10 @@
 <!--
 Sync Impact Report
-- Version change: 1.0.0 → 1.1.0 (MINOR: new principle, new quality gate, expanded Principle II)
+- Version change: 1.1.0 → 1.2.0 (MINOR: expanded Principles II and III, feature 015)
 - Modified principles:
-  - II. Local-First and Private by Default (expanded: bundled tools, MCP-first synthesis,
-    optional own LLM, redaction before any agent or model sees content)
-- Added sections:
-  - VI. Agent-First Output (principle)
-  - Quality Gates: documentation gate (short README, full docs/, docs updated per feature)
+  - II. Local-First and Private by Default (review comments may be read from GitHub or Bitbucket on request)
+  - III. No Secrets in Packs (a profile of a person may exist, only outside packs)
+- Added sections: none
 - Removed sections: none
 - Templates: no template change required (plan template reads the Constitution Check at run time)
 - Follow-up TODOs: none
@@ -26,10 +24,13 @@ ragpack runs on the user's machine against a local repository folder.
 - ragpack runs as an MCP server. By default the connected agent's model does the synthesis; ragpack itself does deterministic work only.
 - An own language model (a remote API or a local Ollama model) MUST be used only when the user configures it, and the provider used MUST be named in the pack manifest.
 - Any content returned to an agent or sent to a model MUST be secret-redacted first.
+- Review comments MAY be read from GitHub or Bitbucket, only when the user asks for it and with the user's own token. Nothing is sent there except the requests that read them.
 - Source code, packs and scan results never leave the machine except through these configured paths or an explicit user publish.
 
 ### III. No Secrets in Packs
 A pack never contains credentials, tokens, private keys or personal data from the scanned repository. Secrets found during scanning are reported by location and type only, never by value. Files ignored by `.gitignore` and known secret files (`.env`, key stores) are excluded by default.
+
+A profile of a person who works on the repository MAY exist, only outside packs in ragpack's own data folder and only when the user asks for that person. It never enters a pack, a write-back or an export, and never holds working hours, output or a ranking.
 
 ### IV. Standard, Reproducible Output
 A RAG Pack follows one documented, versioned format. The same repository revision and settings produce the same pack structure. Every generated claim cites the files it came from, and content without evidence is labeled as inferred.
@@ -58,4 +59,4 @@ The primary reader of a pack is an AI agent; humans are secondary readers. Pack 
 
 This constitution supersedes other practices in this repository. An amendment updates this file, its version and its date, and any spec or doc it affects, in the same change. Versions follow semantic versioning: MAJOR for removed or redefined principles, MINOR for added principles or materially expanded guidance, PATCH for wording fixes. Every `plan.md` includes a Constitution Check against the current version.
 
-**Version**: 1.1.0 | **Ratified**: 2026-12-17 | **Last Amended**: 2026-12-18
+**Version**: 1.2.0 | **Ratified**: 2026-12-17 | **Last Amended**: 2026-12-28
