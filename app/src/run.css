@@ -1,0 +1,32 @@
+/* Start screen, banner and the view of a run. Tokens come from styles.css. */
+.start { height: 100vh; max-width: 640px; margin: 0 auto; padding: var(--s6) var(--s5); overflow-y: auto; }
+.start .stages { margin: 0 0 var(--s5); }
+.start .stages li { flex-wrap: wrap; }
+.start .stages strong { min-width: 120px; }
+
+.content { display: flex; flex-direction: column; height: 100vh; min-width: 0; }
+.content > main { flex: 1; height: auto; min-height: 0; }
+.banner { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s3); padding: var(--s2) var(--s5);
+  background: var(--surface); border-bottom: 1px solid var(--border); border-left: 4px solid var(--warning); }
+.banner > .icon, .sidebar [data-warning] { color: var(--warning); }
+.banner > span { flex: 1; min-width: 160px; overflow-wrap: anywhere; }
+.sidebar [data-warning] { display: flex; margin-left: auto; }
+#core-version { white-space: normal; border-radius: var(--radius); }
+
+.run-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s4); }
+.run-head > div:nth-child(2) { flex: 1; min-width: 160px; overflow-wrap: anywhere; }
+.run-head h2, .run-head p { margin: 0; }
+.run-percent { font-size: 40px; font-weight: 600; line-height: 1.2; min-width: 4ch; }
+.run-cancel { display: grid; justify-items: end; gap: var(--s1); font-size: 12px; }
+.run-cancel button { font-size: 14px; }
+@media (max-width: 700px) { .run-cancel { justify-items: start; } }
+.run-phases { display: flex; flex-wrap: wrap; gap: var(--s2) var(--s5); }
+.run-phases .waiting .icon { border: 2px solid var(--control); border-radius: 50%; }
+
+.log-box { height: 220px; overflow-y: auto; margin: var(--s2) 0; background: var(--bg); border: 1px solid var(--control);
+  border-radius: var(--radius); font-size: 13px; font-variant-numeric: tabular-nums; }
+.log-box ol { list-style: none; margin: 0; padding: var(--s2) var(--s3); }
+.log-box li { display: grid; grid-template-columns: 64px 48px minmax(0, 1fr); gap: var(--s2); overflow-wrap: anywhere; user-select: text; }
+.log-box li > :nth-child(-n + 2) { color: var(--text-muted); }
+.log-box li.bad > :last-child { color: var(--danger); font-weight: 600; }
+.log-box .icon { width: 14px; height: 14px; margin-right: var(--s1); vertical-align: -2px; }

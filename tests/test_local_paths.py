@@ -33,7 +33,7 @@ def test_scrub_user_names_with_spaces_and_unix_forms_of_windows_paths():
 
 
 def test_pack_and_patch_have_no_local_paths(sample_repo, monkeypatch):
-    def fake_scan(repo, checks, timeout, ignored=()):
+    def fake_scan(repo, checks, timeout, ignored=(), progress=None):
         finding = {"tool": "semgrep", "type": "code", "severity": "low", "path": "src/app/util.py", "line": 1,
                    "rule": "r", "message": f"in {repo / 'src' / 'app' / 'util.py'}", "fix": "x"}
         return [finding], [{"check": "osv-scanner", "reason": f"failed: cannot read {repo}\\requirements.txt or {WIN}"}]

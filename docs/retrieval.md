@@ -19,6 +19,6 @@
 
 `ragpack generate` (and `scan` with an own model) picks the files it sends for each document in this order: the README, entry points, then files by PageRank over the import graph (files much of the code imports come first), then path; a file that no longer fits the context limit is left out. Generated and data files ([roles](pack-format.md#roles)) are never sent; the prompt names them. Packs without an import graph (format before 1.3) keep path order.
 
-Claude Code gets up to 400,000 characters per document (40,000 per file), own models 60,000 (8,000 per file). Files that were cut or left out are named in the prompt.
+Claude Code gets up to 400,000 characters per document (40,000 per file), own models 60,000 (8,000 per file). Files that were cut or left out are named in the prompt. When an answer has wrong citations, Claude Code corrects it once in the same session, without getting the files again; own models get the whole prompt again.
 
 Run `ragpack index <pack>` (or `build_index`) after writing documents; `scan` and `generate` do it for you.

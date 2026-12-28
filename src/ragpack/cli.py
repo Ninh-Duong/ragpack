@@ -4,10 +4,14 @@ import argparse
 import json
 import re
 import sys
+import threading
 from pathlib import Path
 
 from ragpack import __version__
 from ragpack.settings import WRITERS
+
+PROVIDERS = {"claude-code": "Anthropic"}  # who receives the redacted code when this agent writes
+_output = threading.Lock()  # progress comes from several threads; lines must never mix
 
 
 def _print(args, data, text: str | None = None) -> None:
@@ -37,7 +41,8 @@ def _end_process() -> None:
 def _emit(data: dict) -> None:
     """One JSON line of a --progress run, sent at once so the app can stream it."""
     try:
-        print(json.dumps(data), flush=True)
+        with _output:
+            print(json.dumps(data), flush=True)
     except OSError:  # the reader (the app) is gone: nobody waits for the documents
         _end_process()
 
@@ -49,100 +54,224 @@ def _choose_writer(args, default: str) -> tuple[str, bool]:
     return (writer, True) if writer else (default, False)
 
 
-def _not_ready(writer: str) -> str | None:
+def _agent_choice(args, writer: str):
+    """Account, model and effort of the run: the flags, else the saved defaults; None for a writer that is no agent."""
+    from ragpack import writers
+    flags = (args.agent_profile, args.agent_model, args.effort)
+    if writer in writers.AGENTS:
+        return writers.choice(writer, *flags)
+    if any(f is not None for f in flags):
+        raise ValueError("--agent-profile, --agent-model and --effort need --writer claude-code")
+    return None
+
+
+def _not_ready(writer: str, choice) -> str | None:
     """The next step when the writer cannot be used now, else None."""
     from ragpack import writers
-    current = writers.state(writer)
+    current = writers.state(writer, choice)
     return None if current["state"] == "ready" else current["hint"] or f"{current['name']} is not ready"
 
 
-def _generate(args, pack: Path, writer: str) -> list[dict]:
-    """Run llm.generate with the chosen writer, print its events with --progress, then index what was written."""
-    from ragpack import index, llm
+def _selection(docs: str | None, pack: Path) -> tuple[list[str], list[str]]:
+    """(documents to write, ids the pack does not have) for --docs; omitted means default."""
+    from ragpack import llm
+    rows = llm.documents(pack)
+    if docs in (None, "default"):
+        return [d["id"] for d in rows if d["selected"]], []
+    if docs == "all":
+        return [d["id"] for d in rows if d["status"] != "written"], []
+    asked = dict.fromkeys(i.strip() for i in docs.split(",") if i.strip())
+    known = [d["id"] for d in rows]
+    return [i for i in known if i in asked], [i for i in asked if i not in known]
+
+
+def _generate(args, pack: Path, writer: str, choice, docs: list[str], progress) -> list[dict]:
+    """Run llm.generate with the chosen writer and print its events with --progress."""
+    from ragpack import llm
     provider, model, kw = _model_args(args) if writer == "own-model" else (writer, None, {})
     try:
-        results = llm.generate(pack, provider, model, _emit if args.progress else None, **kw)
+        return llm.generate(pack, provider, model, _emit if args.progress else None, docs, choice, progress, **kw)
     except KeyboardInterrupt:
         _end_process()
         raise
+
+
+def _index_written(pack: Path, results: list[dict], progress) -> None:
+    from ragpack import index
     if any(r["ok"] for r in results):
-        index.build(pack)
-    return results
+        index.build(pack, on_vectors=progress.index)
 
 
-def _write_docs(args, s: dict, progress, start: float) -> None:
-    """Write the pending documents with the chosen writer; no writer problem ever fails the scan."""
-    import time
-
-    from ragpack import llm, settings
-    own = settings.load()["provider"] != "none"
-    writer, chosen = ("none", True) if args.no_generate else _choose_writer(args, "own-model" if own else "none")
-    if writer == "none":
-        return
-    todo = [p["doc_id"] for p in s["pending"]]
+def _write_docs(args, s: dict, writer: tuple, stage, progress) -> bool:
+    """Write the selected documents after a scan. No writer problem fails the scan; False when the index failed."""
+    from ragpack import llm
+    name, chosen, choice = writer
+    pack = Path(s["pack"])
+    todo, unknown = _selection(args.docs, pack)
     if todo:
-        progress("write docs", "running", round(time.monotonic() - start, 1), pack=s["pack"], total=len(todo))
+        stage("write docs", "running", pack=s["pack"], total=len(todo))
     try:
-        problem = _not_ready(writer) if chosen and todo else None
-        s["documents"] = [] if problem else _generate(args, Path(s["pack"]), writer)
+        problem = _not_ready(name, choice) if chosen and todo else None
+        s["documents"] = _generate(args, pack, name, choice, todo, progress) if todo and not problem else []
     except Exception as e:  # noqa: BLE001 - e.g. another run holds the pack: the deterministic pack stands
         problem = llm.reason(e)
     if problem:
-        s["documents"] = llm.skip_all(todo, problem, _emit if args.progress else None)
+        s["documents"] = llm.skip_all(todo, problem, _emit if args.progress else None, progress)
     written = {r["doc_id"] for r in s["documents"] if r["ok"]}
     s["pending"] = [p for p in s["pending"] if p["doc_id"] not in written]
+    s["documents"] += [{"doc_id": i, "ok": False, "citation_errors": [], "inferred_items": 0, "status": "skipped",
+                        "error": "this pack has no such document", "tokens": None} for i in unknown]
+    try:
+        _index_written(pack, s["documents"], progress)
+    except Exception as e:  # noqa: BLE001 - scan and documents are saved; `ragpack index` can repeat this part
+        s["skipped_checks"].append({"check": "index", "reason": llm.reason(e)})
+        return False
+    return True
+
+
+def _tokens_line(results: list[dict]) -> str:
+    tried = [r for r in results if r["status"] != "skipped"]
+    if not tried:
+        return ""
+    known = [r["tokens"] for r in tried if r["tokens"]]
+    if not known:
+        return "\nTokens used: Unknown"
+    rest = f"; Unknown for {len(tried) - len(known)} of {len(tried)} documents" if len(known) < len(tried) else ""
+    return f"\nTokens used: {sum(k['input'] for k in known):,} input, {sum(k['output'] for k in known):,} output{rest}"
 
 
 def _doc_line(r: dict) -> str:
     return f"{r['doc_id']}: {'written' if r['ok'] else r['citation_errors'] or r['error']}"
 
 
+def _scan_writer(args) -> tuple:
+    """(writer, chosen, choice) of a scan, known and checked before it starts."""
+    from ragpack import settings
+    own = settings.load()["provider"] != "none"
+    writer, chosen = ("none", True) if args.no_generate else _choose_writer(args, "own-model" if own else "none")
+    return writer, chosen, _agent_choice(args, writer)
+
+
 def cmd_scan(args):
     import time
 
     from ragpack.pack import scan
+    from ragpack.progress import Progress
 
-    def progress(stage, status, elapsed, **extra):
+    def stage(name, status, elapsed=None, **extra):
         if args.progress:
-            _emit({"stage": stage, "status": status, "elapsed": elapsed, **extra})
+            elapsed = round(time.monotonic() - start, 1) if elapsed is None else elapsed
+            _emit({"stage": name, "status": status, "elapsed": elapsed, **extra})
 
     start = time.monotonic()
-    s = scan(Path(args.repo), args.profile, args.out, progress)
-    _write_docs(args, s, progress, start)
+    writer = _scan_writer(args)
+    progress = Progress(_emit if args.progress else None, documents=writer[0] != "none", scan=True)
+    s = scan(Path(args.repo), args.profile, args.out, stage, progress)
+    if writer[0] == "none" or _write_docs(args, s, writer, stage, progress):
+        progress.finish()
     if args.progress:  # one JSON object per line, so the app can stream it
         _emit(s)
         return
     pending = ", ".join(p["doc_id"] for p in s["pending"]) or "none"
-    docs = "".join(f"\nDocument {_doc_line(r)}" for r in s.get("documents", []))
+    results = s.get("documents", [])
+    docs = "".join(f"\nDocument {_doc_line(r)}" for r in results) + _tokens_line(results)
     skipped = ", ".join(c["check"] for c in s["skipped_checks"]) or "none"
     _print(args, s, f"Pack: {s['pack']}\nFiles: {s['files']} (skipped {s['skipped_paths']})\n"
                     f"Findings: {s['findings']}\nSkipped checks: {skipped}\nPending documents: {pending}\n"
                     f"Time: {s['budget']['used']}s of {s['budget']['seconds']}s{docs}")
 
 
-def _generate_writer(args) -> str:
-    """The writer of `generate`; own-model flags without --writer mean the own model, as before --writer existed."""
+def _generate_writer(args) -> tuple:
+    """(writer, choice) of `generate`; own-model flags without --writer mean the own model, as before --writer existed."""
     own_flags = args.provider or args.model or args.ollama_url
-    if own_flags and not args.writer:
-        return "own-model"
-    writer, chosen = _choose_writer(args, "own-model")
+    writer, chosen = ("own-model", False) if own_flags and not args.writer else _choose_writer(args, "own-model")
     if own_flags and writer != "own-model":
         raise ValueError("--provider, --model and --ollama-url need --writer own-model")
     if writer == "none":
         raise ValueError("no writer chosen; use --writer claude-code or --writer own-model")
-    problem = _not_ready(writer) if chosen and not args.provider else None
+    choice = _agent_choice(args, writer)
+    problem = _not_ready(writer, choice) if chosen and not args.provider else None
     if problem:
         raise ValueError(problem)
-    return writer
+    return writer, choice
 
 
 def cmd_generate(args):
     from ragpack.paths import resolve_pack
-    results = _generate(args, resolve_pack(args.pack), _generate_writer(args))
+    from ragpack.progress import Progress
+    pack, (writer, choice) = resolve_pack(args.pack), _generate_writer(args)
+    known, unknown = _selection(args.docs, pack)
+    progress = Progress(_emit if args.progress else None, documents=True, scan=False)
+    results = _generate(args, pack, writer, choice, known + unknown, progress)  # refuses unknown ids
+    _index_written(pack, results, progress)
+    progress.finish()
     if args.progress:
         _emit({"documents": results})
         return
-    _print(args, results, "\n".join(_doc_line(r) for r in results) or "Nothing to write.")
+    _print(args, results, "\n".join(_doc_line(r) for r in results) + _tokens_line(results) or "Nothing to write.")
+
+
+def cmd_documents(args):
+    from ragpack import llm
+    from ragpack.paths import resolve_pack
+    rows = llm.documents(resolve_pack(args.pack))
+    lines = [f"{'x' if d['selected'] else ' '} {d['status']:<8} {d['tokens']:>9,}  {d['id']}" for d in rows]
+    total = sum(d["tokens"] for d in rows if d["selected"])
+    _print(args, rows, "\n".join([*lines, f"x: written by default, {total:,} input tokens (estimate)"]))
+
+
+def _agent_row(agent_id: str) -> dict:
+    from ragpack import settings, writers
+    return {"id": agent_id, "name": writers.WRITERS[agent_id][0], "provider": PROVIDERS[agent_id], "single_account": False,
+            "profiles": writers.profiles(agent_id), "defaults": settings.agent(agent_id)}
+
+
+def _agent_text(a: dict) -> str:
+    signed = {True: "signed in", False: "not signed in", None: "sign-in unknown"}
+    d = a["defaults"]
+    lines = [f"{a['id']}: {a['name']} ({a['provider']})", f"  defaults: profile {d['profile'] or 'default account'}, "
+             f"model {d['model'] or 'default'}, effort {d['effort']}"]
+    return "\n".join(lines + [f"  {p['name']}: {signed[p['signed_in']]} {p['path']}".rstrip() for p in a["profiles"]])
+
+
+def cmd_agents(args):
+    from ragpack import settings, writers
+    flags = (args.profile, args.model, args.effort)
+    if args.action == "set":
+        if not args.agent:
+            raise ValueError("name the agent: ragpack agents set <id>")
+        r = settings.set_agent(args.agent, *flags)
+        _print(args, r, json.dumps(r, indent=1))
+        return
+    if any(f is not None for f in flags):
+        raise ValueError("--profile, --model and --effort need: ragpack agents set <id>")
+    r = {"default": settings.load()["writer"], "agents": [_agent_row(i) for i in writers.AGENTS]}
+    _print(args, r, "\n".join([f"Default: {r['default'] or 'not chosen'}", *map(_agent_text, r["agents"])]))
+
+
+def cmd_usage(args):
+    from ragpack import settings, usage
+    saved = settings.agent(args.agent)["profile"]  # also refuses an unknown agent
+    r = usage.read(args.agent, saved if args.profile is None else args.profile)
+    limits = [f"{x['name']}: {'Unknown' if x['left'] is None else str(x['left']) + '% left'}"
+              + (f", resets {x['resets_at']}" if x["resets_at"] else "") for x in r["limits"]]
+    models = [f"model {m['id']}: {', '.join(m['efforts'])}" for m in r["models"]]
+    _print(args, r, "\n".join([*(limits or ["Usage: Unknown"]), *([r["hint"]] if r["hint"] else []), *models]))
+
+
+def _check_line(c: dict) -> str:
+    return f"{c['name']}: {c['state']}{' (default)' if c['default'] else ''} {c['hint']}".rstrip()
+
+
+def cmd_health(args):
+    """Check the agents without a model request; an agent that fails its check is a result, not an error."""
+    from ragpack import health, settings
+    found = health.checks((lambda c: _emit({"event": "check", **c})) if args.progress else None)
+    r = {"version": __version__, "default": settings.load()["writer"], "checks": found}
+    if args.progress:
+        _emit(r)
+        return
+    _print(args, r, "\n".join([f"ragpack {r['version']}", *map(_check_line, found)]))
 
 
 def cmd_writers(args):
@@ -456,6 +585,38 @@ def _storage_commands(add) -> None:
     d.set_defaults(func=cmd_delete)
 
 
+def _agent_commands(add) -> None:
+    """Agents that write documents: their defaults, remaining usage and state."""
+    a = add("agents", help="agents with their accounts and defaults; set <id> saves the defaults")
+    a.add_argument("action", nargs="?", choices=["set"])
+    a.add_argument("agent", nargs="?")
+    a.add_argument("--profile", help='folder of the account; "" for the default account')
+    a.add_argument("--model", help='"" for the default model of the agent')
+    a.add_argument("--effort", help="low, medium, high, xhigh or max")
+    a.set_defaults(func=cmd_agents)
+    u = add("usage", help="what is left of the plan, and the models of the agent; starts no model request")
+    u.add_argument("agent")
+    u.add_argument("--profile", help='default: the saved profile; "" for the default account')
+    u.set_defaults(func=cmd_usage)
+    h = add("health", help="check ragpack and the agents; starts no model request")
+    h.add_argument("--progress", action="store_true", help="print one JSON line per check")
+    h.set_defaults(func=cmd_health)
+    d = add("documents", help="documents a model writes, with their estimated input tokens")
+    d.add_argument("pack")
+    d.set_defaults(func=cmd_documents)
+
+
+def _writer_flags(p) -> None:
+    p.add_argument("--writer", choices=WRITERS, help="who writes the documents; default: settings")
+    p.add_argument("--agent-profile", metavar="FOLDER",
+                   help='account of the agent, for this run; default: saved profile, "" for the default account')
+    p.add_argument("--agent-model", metavar="NAME", help='model of the agent, for this run; "" for its default model')
+    p.add_argument("--effort", help="effort of the agent, for this run: low, medium, high, xhigh or max")
+    p.add_argument("--docs", metavar="default|all|ID,ID",
+                   help="documents to write; default: pending and stale ones without modules of tests, docs, specs and "
+                        "hidden folders; all: every pending and stale one; ids: these, also when already written")
+
+
 def _write_commands(add, sub) -> None:
     """Commands that call a writer or a model."""
     s = add("scan", help="deterministic scan of a local git repository")
@@ -476,7 +637,7 @@ def _write_commands(add, sub) -> None:
     sub.choices["eval"].add_argument("--questions", type=int, default=20)
     sub.choices["generate"].add_argument("--progress", action="store_true", help="print one JSON line per event")
     for name in ("scan", "generate"):
-        sub.choices[name].add_argument("--writer", choices=WRITERS, help="who writes the documents; default: settings")
+        _writer_flags(sub.choices[name])
 
 
 def parser() -> argparse.ArgumentParser:
@@ -514,6 +675,7 @@ def parser() -> argparse.ArgumentParser:
     for name, func in (("profiles", cmd_profiles), ("mcp", cmd_mcp),
                        ("clients", cmd_clients), ("writers", cmd_writers), ("version", cmd_version)):
         add(name).set_defaults(func=func)
+    _agent_commands(add)
     _desktop_commands(add)
     _storage_commands(add)
     return p

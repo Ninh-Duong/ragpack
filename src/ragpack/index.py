@@ -139,7 +139,7 @@ def _previous_vectors(pack: Path) -> dict:
     return {_sha(c["text"]): m[i] for i, c in enumerate(old) if m[i].any()} if len(m) == len(old) else {}
 
 
-def _vectors(texts: list[str], previous: dict, deadline: float | None) -> tuple:
+def _vectors(texts: list[str], previous: dict, deadline: float | None, on_vectors=None) -> tuple:
     """Return (vectors or None, chunks embedded, chunks reused, reason when vector search is skipped or incomplete).
     At the deadline the finished vectors are returned, with zero rows for the chunks that have none yet."""
     keys = [_sha(t) for t in texts]
@@ -151,6 +151,8 @@ def _vectors(texts: list[str], previous: dict, deadline: float | None) -> tuple:
         if deadline is not None and time.monotonic() > deadline:
             reason = "profile time budget exceeded"
             break
+        if on_vectors:
+            on_vectors(i, len(todo))
         batch = todo[i:i + BATCH]
         v = embed([by_key[k] for k in batch])
         if v is None:
@@ -168,15 +170,15 @@ def _vectors(texts: list[str], previous: dict, deadline: float | None) -> tuple:
     return vectors, len(new), sum(k in previous for k in keys), reason
 
 
-def build(pack: Path, deadline: float | None = None) -> dict:
+def build(pack: Path, deadline: float | None = None, on_vectors=None) -> dict:
     """Write chunks, vectors and llms files. Vectors of unchanged chunk text are reused from the previous index;
-    new text is embedded in batches until `deadline` (time.monotonic) passes."""
+    new text is embedded in batches until `deadline` (time.monotonic) passes; on_vectors(done, total) counts them."""
     chunks = doc_chunks(pack, line_counts(pack)) + file_chunks(pack)
     from ragpack import tokens
     for c in chunks:
         c["tokens"] = tokens.count(c["text"])  # format 1.2
     previous = _previous_vectors(pack)  # read before the files are replaced
-    vectors, embedded, reused, reason = _vectors([c["text"] for c in chunks], previous, deadline)
+    vectors, embedded, reused, reason = _vectors([c["text"] for c in chunks], previous, deadline, on_vectors)
     with (pack / "chunks.jsonl").open("w", encoding="utf-8") as f:
         for c in chunks:
             f.write(json.dumps(c) + "\n")

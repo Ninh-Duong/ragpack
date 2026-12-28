@@ -133,7 +133,7 @@ def test_ignored_dirs(sample_repo):
 def test_scan_passes_ignored_dirs_and_runs_scanners_alongside(sample_repo, monkeypatch):
     seen = {}
 
-    def fake_scan(repo, checks, timeout, ignored=()):
+    def fake_scan(repo, checks, timeout, ignored=(), progress=None):
         seen["ignored"], seen["thread"] = list(ignored), __import__("threading").current_thread().name
         return [], []
     monkeypatch.setattr(security, "scan", fake_scan)

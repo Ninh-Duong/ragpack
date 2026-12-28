@@ -48,9 +48,18 @@ if mode in ("hang", "chatty"):
         say(type="stream_event"); time.sleep(0.05)
     time.sleep(60)
 
-prompt = sys.stdin.buffer.read().decode("utf-8")
+def read():
+    """The next prompt; None when ragpack closed the input."""
+    line = sys.stdin.buffer.readline()
+    if not line:
+        return None
+    message = json.loads(line)
+    assert message["type"] == "user" and message["message"]["role"] == "user"
+    return message["message"]["content"]
+
+prompt = read()
 json.dump({"args": args, "prompt": prompt, "cwd": os.getcwd(), "files": os.listdir(),
-           "env": [k for k in os.environ if k.startswith("CLAUDE")]},
+           "env": {k: v for k, v in os.environ.items() if k.startswith(("CLAUDE", "ANTHROPIC"))}},
           open(log, "w"))
 sys.stderr.write("noise\\n" * 40000)
 print("not json"); print("[1]", flush=True)
@@ -65,9 +74,26 @@ if mode == "error":
     result(os.environ["FAKE_TEXT"], is_error=True, api_error_status=json.loads(os.environ["FAKE_STATUS"])); sys.exit(1)
 say(type="assistant", message={"model": "main-model"})
 result({"empty": " \\n"}.get(mode, "echo " + prompt), stop_reason="max_tokens" if mode == "cut" else "end_turn",
-       modelUsage={"helper": {"outputTokens": 1}, "main-model": {"outputTokens": 9}})
+       modelUsage={"helper": {"inputTokens": 1, "outputTokens": 1},
+                   "main-model": {"inputTokens": 10, "outputTokens": 9, "cacheReadInputTokens": 5,
+                                  "cacheCreationInputTokens": 2}})
 if mode == "lingers":
     time.sleep(60)
+if mode == "one-answer":
+    sys.exit()
+say(type="assistant", message={"model": "<synthetic>"})  # late event of the first prompt
+if mode == "session-hangs":
+    time.sleep(60)
+again = read()
+if again is None:
+    sys.exit()
+if mode == "session-ends":
+    sys.exit()
+if mode == "limit-later":
+    result("You've hit your limit", is_error=True)
+say(type="assistant", message={"model": "main-model"})
+result("again " + again, modelUsage={"main-model": {"inputTokens": 30, "outputTokens": 20}})
+read()
 '''
 
 
@@ -85,6 +111,11 @@ def fake(tmp_path: Path, monkeypatch):
         monkeypatch.setenv("FAKE_STATUS", json.dumps(status))
         return log
     return use
+
+
+def ask(prompt: str, **choice) -> writers.Answer:
+    with writers.ClaudeCode(writers.Choice(**choice)) as agent:
+        return agent.ask(prompt)
 
 
 def _wait_for(path: Path) -> None:
@@ -105,24 +136,26 @@ def _assert_quiet(log: Path) -> None:
     pytest.fail("a child process is still running")
 
 
-# --- claude_code ---
+# --- one prompt ---
 
 def test_success_returns_text_and_model(fake):
     log = fake("ok")
     prompt = "héllo ✓ " + "x" * 300_000  # larger than any pipe buffer
-    assert writers.claude_code(prompt) == ("echo " + prompt, "main-model")
+    assert ask(prompt) == ("echo " + prompt, "main-model", {"input": 18, "output": 10})
     assert json.loads(log.read_text())["prompt"] == prompt
 
 
 def test_agent_gets_no_tools_servers_or_settings(fake):
     log = fake("ok")
-    writers.claude_code("secret-free prompt")
+    ask("secret-free prompt")
     seen = json.loads(log.read_text())
     args = seen["args"]
     assert args[args.index("--tools") + 1] == ""
     assert args[args.index("--setting-sources") + 1] == ""
     assert {"-p", "--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence"} <= set(args)
     assert not {"--mcp-config", "--allowedTools", "--dangerously-skip-permissions", "--add-dir"} & set(args)
+    assert args[args.index("--input-format") + 1] == args[args.index("--output-format") + 1] == "stream-json"
+    assert args[args.index("--effort") + 1] == "low" and "--model" not in args  # as before there was a choice
     assert "secret-free prompt" not in args
     assert seen["files"] == [] and not Path(seen["cwd"]).exists()
 
@@ -133,7 +166,7 @@ def test_session_markers_are_removed_but_user_settings_stay(fake, monkeypatch):
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", "kept")
     monkeypatch.setenv("CLAUDE_CODE_USE_BEDROCK", "0")
     log = fake("ok")
-    writers.claude_code("p")
+    ask("p")
     names = set(json.loads(log.read_text())["env"])
     assert {"CLAUDE_CONFIG_DIR", "CLAUDE_CODE_USE_BEDROCK"} <= names
     assert not names & {"CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_MESSAGING_TOKEN"}
@@ -143,7 +176,7 @@ def test_parallel_calls_do_not_mix(fake, monkeypatch):
     fake("ok")
     monkeypatch.setenv("FAKE_LOG", os.devnull)
     with ThreadPoolExecutor(3) as pool:
-        answers = [text for text, _ in pool.map(writers.claude_code, ["a", "b", "c"])]
+        answers = [answer.text for answer in pool.map(ask, ["a", "b", "c"])]
     assert answers == ["echo a", "echo b", "echo c"]
 
 
@@ -154,12 +187,15 @@ def test_parallel_calls_do_not_mix(fake, monkeypatch):
     ("error", "You've hit your limit - resets 7pm", None, "usage limit"),
     ("error", "something new", 429, "usage limit"),
     ("notice", "", None, "usage limit"),
+    ("error", "There's an issue with the selected model (x). It may not exist.", None, "Choose another model"),
+    ("error", "model: x was not found", 400, "Choose another model"),
+    ("error", "something new", 404, "Choose another model"),
     ("old", "", None, "version 1.0.7 is not supported"),
 ])
 def test_problems_that_stop_the_run(fake, mode, text, status, message):
     fake(mode, text, status)
     with pytest.raises(writers.WriterStopped, match=message):
-        writers.claude_code("p")
+        ask("p")
 
 
 @pytest.mark.parametrize("mode, text, status, message", [
@@ -174,13 +210,13 @@ def test_problems_that_stop_the_run(fake, mode, text, status, message):
 def test_problems_that_fail_one_document(fake, mode, text, status, message):
     fake(mode, text, status)
     with pytest.raises(writers.WriterFailed, match=message):
-        writers.claude_code("p" * 200_000)
+        ask("p" * 200_000)
 
 
 def test_error_messages_do_not_repeat_the_agent(fake):
     fake("error", f"{ACCOUNT} cannot process PROMPT-TEXT", 500)
     with pytest.raises(writers.WriterFailed) as e:
-        writers.claude_code("PROMPT-TEXT")
+        ask("PROMPT-TEXT")
     assert ACCOUNT not in str(e.value) and "PROMPT-TEXT" not in str(e.value)
 
 
@@ -192,7 +228,7 @@ def test_time_limits_end_the_whole_tree(fake, monkeypatch, mode, limit, message)
     monkeypatch.setattr(writers, limit, 2.0)
     log = fake(mode)
     with pytest.raises(writers.WriterFailed, match=message):
-        writers.claude_code("p" * 200_000)  # not read by the fake: must not block either
+        ask("p" * 200_000)  # not read by the fake: must not block either
     _wait_for(log)
     _assert_quiet(log)
 
@@ -201,17 +237,17 @@ def test_program_that_does_not_exit_after_its_result(fake, monkeypatch):
     monkeypatch.setattr(writers, "EXIT_GRACE", 0.3)
     fake("lingers")
     start = time.monotonic()
-    assert writers.claude_code("p")[0] == "echo p"
+    assert ask("p").text == "echo p"
     assert time.monotonic() - start < 20
 
 
 def test_missing_or_broken_program_stops_the_run(tmp_path, monkeypatch):
     monkeypatch.setattr(writers, "_command", lambda: [])
     with pytest.raises(writers.WriterStopped, match="not found"):
-        writers.claude_code("p")
+        ask("p")
     monkeypatch.setattr(writers, "_command", lambda: [str(tmp_path / "gone")])
     with pytest.raises(writers.WriterStopped, match="could not be started"):
-        writers.claude_code("p")
+        ask("p")
 
 
 def test_ending_ragpack_ends_the_agent_and_its_children(fake, tmp_path):
@@ -220,7 +256,8 @@ def test_ending_ragpack_ends_the_agent_and_its_children(fake, tmp_path):
         import sys
         from ragpack import writers
         writers._command = lambda: [sys._base_executable, sys.argv[1]]
-        writers.claude_code("p")
+        with writers.ClaudeCode(writers.Choice()) as agent:
+            agent.ask("p")
     """)
     env = {**os.environ, "PYTHONPATH": str(Path(writers.__file__).parents[1])}
     # Not the launcher of a virtual environment: on Windows it has a job object of its own, which would hide a bug.
@@ -233,6 +270,86 @@ def test_ending_ragpack_ends_the_agent_and_its_children(fake, tmp_path):
         proc.terminate()  # a hard kill on Windows, SIGTERM elsewhere
         proc.wait(10)
     _assert_quiet(log)
+
+
+# --- choice and session ---
+
+def test_model_and_effort_reach_the_program(fake):
+    log = fake("ok")
+    ask("p", model="opus[1m]", effort="xhigh")
+    args = json.loads(log.read_text())["args"]
+    assert args[args.index("--model") + 1] == "opus[1m]" and args[args.index("--effort") + 1] == "xhigh"
+
+
+def test_only_a_chosen_profile_replaces_the_credentials_of_the_environment(fake, monkeypatch, tmp_path):
+    keys = writers.ACCOUNT_VARS
+    for name in keys:
+        monkeypatch.setenv(name, "x")
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", "former")
+    log = fake("ok")
+    ask("p")
+    env = json.loads(log.read_text())["env"]
+    assert keys <= set(env) and env["CLAUDE_CONFIG_DIR"] == "former"
+    ask("p", profile=str(tmp_path))
+    env = json.loads(log.read_text())["env"]
+    assert not keys & set(env) and env["CLAUDE_CONFIG_DIR"] == str(tmp_path)
+
+
+def test_vanished_profile_never_starts_the_agent(fake, tmp_path):
+    log = fake("ok")
+    with pytest.raises(writers.WriterStopped, match="folder gone does not exist") as e:
+        ask("p", profile=str(tmp_path / "gone"))
+    assert str(tmp_path) not in str(e.value) and not log.exists()
+    s = writers.state("claude-code", writers.Choice(profile=str(tmp_path / "gone")))
+    assert s["state"] == "not-configured" and "gone" in s["hint"]
+
+
+def test_second_ask_uses_the_same_session(fake):
+    fake("ok")
+    steps = []
+    with writers.ClaudeCode(writers.Choice(), steps.append) as agent:
+        first = agent.ask("long prompt")
+        time.sleep(0.3)  # the late event arrives
+        second = agent.ask("fix it")
+    assert first.text == "echo long prompt"
+    assert second == ("again fix it", "main-model", {"input": 30, "output": 20})  # cumulative: the latest value
+    assert steps == ["sent", "receiving"] * 2
+
+
+@pytest.mark.parametrize("mode", ["one-answer", "session-ends"])
+def test_lost_session(fake, mode):
+    fake(mode)
+    with writers.ClaudeCode(writers.Choice()) as agent:
+        assert agent.ask("p").text == "echo p"
+        for _ in range(2):
+            with pytest.raises(writers.SessionLost):
+                agent.ask("fix it")
+
+
+def test_limit_during_the_second_ask_stops_the_run(fake):
+    fake("limit-later")
+    with writers.ClaudeCode(writers.Choice()) as agent:
+        agent.ask("p")
+        with pytest.raises(writers.WriterStopped, match="usage limit"):
+            agent.ask("fix it")
+
+
+def test_no_ask_after_a_time_limit(fake, monkeypatch):
+    fake("session-hangs")
+    with writers.ClaudeCode(writers.Choice()) as agent:
+        agent.ask("p")
+        monkeypatch.setattr(writers, "IDLE_LIMIT", 0.5)
+        with pytest.raises(writers.WriterFailed, match="sent nothing") as e:
+            agent.ask("fix it")
+        assert not isinstance(e.value, writers.SessionLost)
+        with pytest.raises(writers.SessionLost):  # its answer could still arrive and be taken for the next one
+            agent.ask("another")
+
+
+@pytest.mark.parametrize("usage", [{}, {"m": None}, {"m": {"inputTokens": "9", "outputTokens": 1}},
+                                   {"m": {"inputTokens": 1}}, {"m": {"inputTokens": True, "outputTokens": 1}}])
+def test_tokens_unknown_when_not_reported_in_full(usage):
+    assert writers._tokens(usage) is None
 
 
 # --- finding claude ---
@@ -295,6 +412,14 @@ def test_claude_not_configured(fake, monkeypatch, capfd, mode, hint):
     s = writers.state("claude-code")
     assert s["state"] == "not-configured" and hint in s["hint"]
     assert ACCOUNT not in json.dumps(s) + "".join(capfd.readouterr())
+
+
+def test_sign_in_hint_names_the_chosen_profile(fake, tmp_path):
+    fake("signed-out")
+    folder = tmp_path / ".claude-work"
+    folder.mkdir()
+    hint = writers.state("claude-code", writers.Choice(profile=str(folder)))["hint"]
+    assert "CLAUDE_CONFIG_DIR set to the folder .claude-work," in hint and str(tmp_path) not in hint
 
 
 def test_claude_not_found(monkeypatch):

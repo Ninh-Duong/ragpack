@@ -10,20 +10,25 @@ import re
 import urllib.request
 from collections import deque
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
+from functools import partial
 from pathlib import Path
 
 from ragpack import evaluate, writers
+from ragpack.codemap import NO_CONTENT, module_of
 from ragpack.pack import (
     MAX_READ_LINES,
+    SCAN_DOCS,
     line_counts,
     load_json,
     load_manifest,
+    module_doc_id,
     read_file,
     repo_root,
     run_lock,
     steered_brief,
     write_doc,
 )
+from ragpack.progress import Progress
 
 DEFAULT_MODELS = {"claude": "claude-opus-5-6", "ollama": "llama3.1"}
 CONTEXT_CHARS = 60_000
@@ -33,6 +38,7 @@ AGENT_CONTEXT_CHARS = 400_000  # Claude Code takes large prompts; big modules ar
 AGENT_FILE_CHARS = 40_000
 AGENT_WORKERS = 3
 MAX_NAMED_FILES = 100
+SIDE_FOLDERS = {"test", "tests", "doc", "docs", "spec", "specs"}  # their modules are not written by default
 
 WRITE_PROMPT = """You are documenting a software repository for AI agents that will work on it.
 Write the "{doc_id}" document. Brief: {brief}
@@ -49,6 +55,14 @@ Code map (modules): {modules}
 
 Files (line-numbered, secrets redacted):
 {files}"""
+
+FIX_PROMPT = """These citations or diagrams in your document are not valid:
+{errors}
+
+Correct the document.
+- Only cite files shown earlier in this conversation, as [path:start-end] with the line numbers shown there,
+  or [path] for a whole file.
+- Output the whole document body again, and nothing else."""
 
 
 def complete(prompt: str, provider: str, model: str | None = None, api_key: str | None = None,
@@ -96,8 +110,6 @@ def _claude(prompt: str, model: str, api_key: str | None) -> str:
 
 def _without_content(doc_id: str, cmap: dict) -> list[str]:
     """Generated and data files a prompt only names: those of the module, or of the repository for other documents."""
-    from ragpack.codemap import NO_CONTENT, module_of
-    from ragpack.pack import module_doc_id
     return [f["path"] for f in cmap["files"] if f["role"] in NO_CONTENT
             and (not doc_id.startswith("modules/") or module_doc_id(module_of(f["path"])) == doc_id)]
 
@@ -107,12 +119,10 @@ def _relevant_files(doc_id: str, cmap: dict) -> list[str]:
 
     Generated and data files are never among them, see _without_content.
     Packs without an import graph rank every file the same, so the order falls back to path order."""
-    from ragpack.codemap import NO_CONTENT, module_of
     from ragpack.graph import ranked
     order = {p: i for i, p in enumerate(ranked(cmap))}
     files = [f for f in cmap["files"] if f["role"] not in NO_CONTENT]
     if doc_id.startswith("modules/"):
-        from ragpack.pack import module_doc_id
         picked = [f for f in files if module_doc_id(module_of(f["path"])) == doc_id]
         return [f["path"] for f in sorted(picked, key=lambda f: order.get(f["path"], 0))]
     want = {"overview": ("docs", "entry"), "architecture": ("entry", "source"),
@@ -156,33 +166,124 @@ def _context(pack: Path, paths: list[str], total: int = CONTEXT_CHARS, per_file:
             + _named("Files left out for lack of space (do not cite them)", left_out))
 
 
+# ---------- choice of documents ----------
+
+def _prompt(pack: Path, cmap: dict, doc_id: str, files: str) -> str:
+    modules = ", ".join(f"{m['name']} ({m['files']} files)" for m in cmap["modules"])
+    files += _named("Generated and data files, content not included (do not cite them)", _without_content(doc_id, cmap))
+    return WRITE_PROMPT.format(doc_id=doc_id, brief=steered_brief(doc_id, cmap, pack), modules=modules, files=files)
+
+
+def _estimate(pack: Path, cmap: dict, doc_id: str) -> int:
+    """Input tokens of the prompt: _context() by size on disk, without reading a file."""
+    # ponytail: 4 characters per token and the limits of an agent; an own model gets less code
+    root, lines, room = repo_root(pack), {f["path"]: f["lines"] for f in cmap["files"]}, AGENT_CONTEXT_CHARS
+    for path in _relevant_files(doc_id, cmap):
+        try:
+            size = (root / path).stat().st_size
+        except OSError:  # deleted since the scan
+            continue
+        size = min(size + lines[path] * (len(str(lines[path])) + 2), AGENT_FILE_CHARS)  # each line has its number
+        room -= size if size <= room else 0
+    return (len(_prompt(pack, cmap, doc_id, "")) + AGENT_CONTEXT_CHARS - room) // 4
+
+
+def _side_modules(cmap: dict) -> set[str]:
+    """Documents of modules that hold only tests or docs, or lie in a folder for tests, docs or specs or a hidden one."""
+    roles: dict[str, set[str]] = {}
+    for f in cmap["files"]:
+        roles.setdefault(module_of(f["path"]), set()).add(f["role"])
+    return {module_doc_id(name) for name, found in roles.items() if found <= {"test", "docs"}
+            or any(part.startswith(".") or part in SIDE_FOLDERS for part in name.lower().split("/"))}
+
+
+def documents(pack: Path) -> list[dict]:
+    """The documents a model writes: status, estimated input tokens, and whether a run writes them by default."""
+    cmap = load_json(pack, "codemap.json")
+    side = _side_modules(cmap)
+    return [{"id": d["id"], "status": d["status"], "tokens": _estimate(pack, cmap, d["id"]),
+             "selected": d["status"] == "stale" or (d["status"] == "pending" and d["id"] not in side)}
+            for d in load_manifest(pack)["documents"] if d["id"] not in SCAN_DOCS]
+
+
+def _to_write(pack: Path, docs: list[str] | None) -> list[str]:
+    """Document ids in manifest order: the chosen ones, or every pending and stale one."""
+    known = [d for d in load_manifest(pack)["documents"] if d["id"] not in SCAN_DOCS]
+    if docs is None:
+        return [d["id"] for d in known if d["status"] in ("pending", "stale")]
+    if unknown := sorted(set(docs) - {d["id"] for d in known}):
+        raise ValueError(f"this pack has no document {', '.join(unknown)}")
+    return [d["id"] for d in known if d["id"] in docs]
+
+
 # ---------- write run ----------
 
 def _answer(prompt: str, provider: str, model: str | None, kw: dict) -> tuple[str, dict]:
-    """(document text, writer entry for the manifest)."""
-    if provider == CLAUDE_CODE:
-        text, used = writers.claude_code(prompt)
-        writer = {"kind": "agent", "name": CLAUDE_CODE, **({"model": used} if used else {})}
-    else:
-        text = complete(prompt, provider, model, **kw)
-        writer = {"kind": "own-model", "provider": provider, "model": model or DEFAULT_MODELS[provider]}
+    """(document text, writer entry for the manifest) of an own model."""
+    text = complete(prompt, provider, model, **kw)
     if not text.strip():
         raise RuntimeError("the model returned an empty answer")
-    return text, writer
+    return text, {"kind": "own-model", "provider": provider, "model": model or DEFAULT_MODELS[provider]}
 
 
-def _write_one(pack: Path, cmap: dict, doc_id: str, provider: str, model: str | None, kw: dict) -> dict:
-    """Write one document; retry once with the citation errors. The status is what write_doc reports."""
-    modules = ", ".join(f"{m['name']} ({m['files']} files)" for m in cmap["modules"])
-    sizes = (AGENT_CONTEXT_CHARS, AGENT_FILE_CHARS) if provider == CLAUDE_CODE else (CONTEXT_CHARS, FILE_CHARS)
-    files = (_context(pack, _relevant_files(doc_id, cmap), *sizes)
-             + _named("Generated and data files, content not included (do not cite them)", _without_content(doc_id, cmap)))
-    prompt = WRITE_PROMPT.format(doc_id=doc_id, brief=steered_brief(doc_id, cmap, pack), modules=modules, files=files)
-    title = doc_id.split("/")[-1].replace("-", " ").capitalize()
-    result = write_doc(pack, doc_id, title, *_answer(prompt, provider, model, kw))
+def _resend(prompt: str, errors: list[str]) -> str:
+    return f"{prompt}\n\nYour previous answer had invalid citations: {errors}. Rewrite it."
+
+
+def _by_model(prompt: str, save, step, provider: str, model: str | None, kw: dict) -> dict:
+    """Own models have no session, so a correction sends the whole prompt again."""
+    def attempt(text: str) -> dict:
+        step("sent")
+        answer = _answer(text, provider, model, kw)
+        step("checking")
+        return save(*answer)
+
+    result = attempt(prompt)
     if not result["ok"]:
-        fix = f"{prompt}\n\nYour previous answer had invalid citations: {result['citation_errors']}. Rewrite it."
-        result = write_doc(pack, doc_id, title, *_answer(fix, provider, model, kw))
+        step("correcting")
+        result = attempt(_resend(prompt, result["citation_errors"]))
+    return {**result, "tokens": None}
+
+
+def _by_agent(prompt: str, save, step, choice: writers.Choice) -> dict:
+    """One session: the correction names only the errors. Without the session, a new one gets the whole prompt."""
+    def store(answer: writers.Answer, tokens: dict | None) -> dict:
+        step("checking")
+        writer = {"kind": "agent", "name": CLAUDE_CODE, **({"model": answer.model} if answer.model else {}),
+                  **({"tokens": tokens} if tokens else {})}
+        return {**save(answer.text, writer), "tokens": tokens}
+
+    with writers.ClaudeCode(choice, step) as agent:
+        first = agent.ask(prompt)
+        result = store(first, first.tokens)
+        if result["ok"]:
+            return result
+        step("correcting")
+        try:
+            second = agent.ask(FIX_PROMPT.format(errors="\n".join(f"- {e}" for e in result["citation_errors"])))
+            return store(second, second.tokens)
+        except writers.SessionLost:
+            pass  # leave the block first, so the lost session is ended before a new one starts
+    with writers.ClaudeCode(choice, step) as agent:
+        second = agent.ask(_resend(prompt, result["citation_errors"]))
+    both = first.tokens and second.tokens  # one unknown part makes the sum unknown
+    return store(second, {k: first.tokens[k] + second.tokens[k] for k in ("input", "output")} if both else None)
+
+
+def _write_one(pack: Path, cmap: dict, doc_id: str, provider: str, model: str | None, kw: dict,
+               choice: writers.Choice | None = None, progress: Progress | None = None) -> dict:
+    """Write one document, with at most one correction. The status is what write_doc reports."""
+    step = partial((progress or Progress()).write, doc_id)
+    paths = _relevant_files(doc_id, cmap)
+    sizes = (AGENT_CONTEXT_CHARS, AGENT_FILE_CHARS) if provider == CLAUDE_CODE else (CONTEXT_CHARS, FILE_CHARS)
+    files = _context(pack, paths, *sizes)
+    prompt = _prompt(pack, cmap, doc_id, files)
+    step("preparing", len(re.findall(r"(?m)^### ", files)), len(paths))  # lines of a file start with their number
+    save = partial(write_doc, pack, doc_id, doc_id.split("/")[-1].replace("-", " ").capitalize())
+    if provider == CLAUDE_CODE:
+        result = _by_agent(prompt, save, step, choice or writers.choice(CLAUDE_CODE))
+    else:
+        result = _by_model(prompt, save, step, provider, model, kw)
     if result["ok"]:
         return {**result, "status": "written"}
     count = len(result["citation_errors"])  # the errors quote the answer, so the message only counts them
@@ -198,7 +299,8 @@ def reason(e: Exception) -> str:
 
 
 def _not_written(status: str, error: str) -> dict:
-    return {"ok": False, "citation_errors": [], "inferred_items": 0, "status": status, "error": error}
+    return {"ok": False, "citation_errors": [], "inferred_items": 0, "status": status, "error": error,
+            "tokens": None}
 
 
 def _outcome(future: Future) -> tuple[dict, str | None]:
@@ -216,8 +318,10 @@ def _outcome(future: Future) -> tuple[dict, str | None]:
 class _Run:
     """Results and events of one write run. Only the calling thread uses it, so events never interleave."""
 
-    def __init__(self, doc_ids: list[str], on_event=None):
+    def __init__(self, doc_ids: list[str], on_event=None, progress: Progress | None = None):
         self.ids, self.on_event, self.results = doc_ids, on_event or (lambda event: None), {}
+        self.progress = progress or Progress()
+        self.progress.document_count = len(doc_ids)
 
     def event(self, doc_id: str, status: str, error: str | None = None) -> None:
         self.on_event({"event": "document", "doc_id": doc_id, "status": status, "done": len(self.results),
@@ -225,6 +329,7 @@ class _Run:
 
     def finish(self, doc_id: str, result: dict) -> None:
         self.results[doc_id] = {"doc_id": doc_id, **result}
+        self.progress.write(doc_id, result["status"])
         self.event(doc_id, result["status"], result.get("error"))
 
     def close(self, stopped: str | None) -> list[dict]:
@@ -253,22 +358,25 @@ class _Run:
         return self.close(stopped)
 
 
-def skip_all(doc_ids: list[str], why: str, on_event=None) -> list[dict]:
+def skip_all(doc_ids: list[str], why: str, on_event=None, progress: Progress | None = None) -> list[dict]:
     """Report every document as skipped, for a run that cannot start."""
-    return _Run(doc_ids, on_event).close(why)
+    return _Run(doc_ids, on_event, progress).close(why)
 
 
-def generate(pack: Path, provider: str, model: str | None = None, on_event=None, **kw) -> list[dict]:
-    """Write every pending or stale document with Claude Code ("claude-code") or an own model; one run per pack.
+def generate(pack: Path, provider: str, model: str | None = None, on_event=None, docs: list[str] | None = None,
+             choice: writers.Choice | None = None, progress: Progress | None = None, **kw) -> list[dict]:
+    """Write documents with Claude Code ("claude-code") or an own model; one run per pack. Errors stay per document.
 
-    on_event gets one dict per document change, always from the calling thread. Errors stay per document."""
+    `docs` are the ids to write, also ones already written; None means every pending or stale document. `choice` is
+    the account, model and effort of the agent; None means its saved defaults. on_event gets one dict per document
+    change, always from the calling thread; `progress` is told every step from the thread that takes it."""
     if provider != CLAUDE_CODE and provider not in DEFAULT_MODELS:
         raise ValueError(f"unknown provider {provider!r}")
     with run_lock(pack):
         cmap = load_json(pack, "codemap.json")
-        todo = [d["id"] for d in load_manifest(pack)["documents"] if d["status"] in ("pending", "stale")]
-        return _Run(todo, on_event).write_all(lambda doc_id: _write_one(pack, cmap, doc_id, provider, model, kw),
-                                              AGENT_WORKERS if provider == CLAUDE_CODE else 1)
+        run = _Run(_to_write(pack, docs), on_event, progress)
+        return run.write_all(lambda doc_id: _write_one(pack, cmap, doc_id, provider, model, kw, choice, run.progress),
+                             AGENT_WORKERS if provider == CLAUDE_CODE else 1)
 
 
 QUESTION_PROMPT = """Write {n} questions a developer new to this repository would ask, each answerable

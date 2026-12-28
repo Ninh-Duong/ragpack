@@ -5,16 +5,26 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>ragpack</title>
     <link rel="stylesheet" href="/src/styles.css" />
+    <link rel="stylesheet" href="/src/run.css" />
   </head>
   <body>
-    <a class="skip-link" href="#main">Skip to content</a>
-    <div class="app">
+    <section id="start-screen" class="start" aria-labelledby="start-title" hidden>
+      <h1 id="start-title" tabindex="-1">Starting ragpack</h1>
+      <ul class="stages"></ul>
+      <button type="button">Open ragpack now</button>
+    </section>
+    <div class="app" hidden>
+      <a class="skip-link" href="#main">Skip to content</a>
       <nav class="sidebar" aria-label="Main">
         <div class="brand">ragpack</div>
         <ul id="nav"></ul>
-        <div class="sidebar-foot"><span id="version"></span></div>
+        <div class="sidebar-foot"><span id="version"></span>
+          <div id="core-version" class="badge warn" role="alert" hidden></div></div>
       </nav>
-      <main id="main" tabindex="-1"></main>
+      <div class="content">
+        <div id="banner" role="status"></div>
+        <main id="main" tabindex="-1"></main>
+      </div>
     </div>
     <div id="status" class="sr-only" role="status" aria-live="polite"></div>
     <script type="module" src="/src/main.ts"></script>

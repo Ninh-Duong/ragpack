@@ -6,6 +6,8 @@ import os
 import subprocess
 from pathlib import Path
 
+from ragpack.progress import Progress
+
 SECRET_FILES = [".env", ".env.*", "*.pem", "*.key", "*.pfx", "*.p12", "id_rsa*", "id_ed25519*",
                 "*.jks", "*.keystore", "credentials.json", ".npmrc", ".pypirc", ".git-credentials", ".netrc",
                 ".dockercfg", "*.tfvars", "*.tfstate", "*.tfstate.*", "kubeconfig"]
@@ -50,7 +52,8 @@ def _outside(names: list[str], repo: Path, pack: Path | None) -> tuple[list[str]
     return kept, [{"path": inside, "reason": "pack folder"}] if len(kept) < len(names) else []
 
 
-def list_files(repo: Path, profile: dict, on_read=None, pack: Path | None = None) -> tuple[list[str], list[dict]]:
+def list_files(repo: Path, profile: dict, on_read=None, pack: Path | None = None,
+               progress: Progress | None = None) -> tuple[list[str], list[dict]]:
     """Return (files, skipped) with repository-relative forward-slash paths.
 
     Each kept file is read once; `on_read(path, data)` receives its bytes so callers need no second read.
@@ -59,8 +62,9 @@ def list_files(repo: Path, profile: dict, on_read=None, pack: Path | None = None
     """
     names = [n for n in git(repo, "ls-files", "-co", "--exclude-standard", "-z").split("\0") if n]
     names, skipped = _outside(names, repo, pack)
-    files, total = [], 0
-    for name in sorted(names):
+    files, total, progress = [], 0, progress or Progress()
+    for done, name in enumerate(sorted(names)):
+        progress.scan("files", "reading", done, len(names))
         full = repo / name
         if not full.is_file():
             continue
@@ -76,6 +80,7 @@ def list_files(repo: Path, profile: dict, on_read=None, pack: Path | None = None
         total += size
         if on_read:
             on_read(name, data)
+    progress.scan("files", "ok", len(names), len(names))
     return files, skipped
 
 

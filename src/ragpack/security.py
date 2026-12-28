@@ -12,6 +12,7 @@ from pathlib import Path
 
 from ragpack import __version__, ingest
 from ragpack.paths import assets_dir
+from ragpack.progress import Progress
 
 SEVERITIES = ["critical", "high", "medium", "low", "info"]
 _SEMGREP = {"ERROR": "high", "WARNING": "medium", "INFO": "low"}
@@ -158,26 +159,33 @@ RUNNERS = {"gitleaks": run_gitleaks, "osv-scanner": run_osv, "semgrep": run_semg
 
 
 def scan(repo: Path, checks: list[str], timeout: float, ignored: list[str] = (),
-         packages: list | None = None) -> tuple[list[dict], list[dict]]:
+         packages: list | None = None, progress: Progress | None = None) -> tuple[list[dict], list[dict]]:
     """Return (findings, skipped_checks). All checks share one deadline `timeout` seconds from now;
     `ignored` lists git-ignored folders that gitleaks must not walk; `packages` is filled by osv-scanner."""
     deadline = time.monotonic() + timeout
-    findings, skipped = [], []
+    findings, skipped, progress = [], [], progress or Progress()
+
+    def skip(check: str, reason: str) -> None:
+        skipped.append({"check": check, "reason": reason})
+        progress.scan(check, "skipped")
+
     for check in checks:
         exe, left = tool_path(check), deadline - time.monotonic()
         if not exe:
-            skipped.append({"check": check, "reason": "tool not installed"})
+            skip(check, "tool not installed")
             continue
         if left < 1:
-            skipped.append({"check": check, "reason": "profile time budget exceeded"})
+            skip(check, "profile time budget exceeded")
             continue
+        progress.scan(check, "running")
         try:
             extra = {"gitleaks": {"ignored": ignored}, "osv-scanner": {"packages": packages}}.get(check, {})
             findings += RUNNERS[check](exe, repo, left, **extra)
+            progress.scan(check, "ok")
         except subprocess.TimeoutExpired:
-            skipped.append({"check": check, "reason": "stopped at the profile time budget"})
+            skip(check, "stopped at the profile time budget")
         except (RuntimeError, OSError) as e:
-            skipped.append({"check": check, "reason": f"failed: {e}"})
+            skip(check, f"failed: {e}")
     return findings, skipped
 
 
