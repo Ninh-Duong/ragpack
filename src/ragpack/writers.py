@@ -4,6 +4,8 @@ Claude Code runs once per document with every tool switched off: redacted text g
 text comes back, so the agent cannot run commands or read and change files. The session stays open for one
 correction. Whatever the agent prints is kept out of the error messages, because it can hold account details or
 text from the prompt.
+
+The process tree and the open session are shared with agents.py, where agents answer questions with tools.
 """
 
 import collections
@@ -13,21 +15,23 @@ import json
 import os
 import queue
 import re
+import shutil
 import signal
 import subprocess
 import sys
 import tempfile
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import IO, NamedTuple
+from typing import IO, ClassVar, NamedTuple
 
 from ragpack import settings
 
 WINDOWS = sys.platform == "win32"
 IDLE_LIMIT = 120.0  # seconds without any event from the agent
+TOOL_LIMIT = 300.0  # the same while one of its tools runs, which gives no events
 TOTAL_LIMIT = 600.0  # seconds for one prompt
 EXIT_GRACE = 5.0  # seconds the agent gets to exit by itself after its result
 CHECK_LIMIT = 20.0  # seconds for `claude auth status` and `claude --version`
@@ -47,6 +51,8 @@ SESSION_PREFIXES = ("CLAUDE_CODE_CHILD_", "CLAUDE_CODE_HOST_", "CLAUDE_CODE_MESS
 # Credentials and cloud switches that Claude Code would use instead of the account of a chosen profile.
 ACCOUNT_VARS = {"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN",
                 "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"}
+
+NAME = "Claude Code"
 
 INSTALL = "Install Claude Code from https://claude.com/claude-code, sign in, then try again."
 SIGNED_OUT = re.compile(r"not logged in|/login|invalid api key|authentication|oauth token", re.I)
@@ -77,12 +83,14 @@ class SessionLost(WriterFailed):
 class Choice:
     profile: str = ""  # "": the default account, with the environment as it is
     model: str = ""  # "": the model Claude Code uses by default
-    effort: str = "low"
+    effort: str = "low"  # "": not sent, for a model without efforts
+    light: str = ""  # a lighter model for module documents; "": the same model
 
 
-def choice(agent_id: str, profile: str | None = None, model: str | None = None, effort: str | None = None) -> Choice:
+def choice(agent_id: str, profile: str | None = None, model: str | None = None, effort: str | None = None,
+           light: str | None = None) -> Choice:
     """The saved defaults of an agent, with other values for this run only. A saved profile may be gone."""
-    return Choice(**settings.with_changes(agent_id, profile, model, effort))
+    return Choice(**settings.with_changes(agent_id, profile, model, effort, light))
 
 
 def _has_credentials(folder: Path) -> bool | None:
@@ -172,26 +180,34 @@ def _install_folders() -> list[Path]:
     return [*folders, home / ".npm-global/bin", Path("/usr/local/bin"), Path("/opt/homebrew/bin")]
 
 
-def _command() -> list[str]:
-    """Start of the claude command line; empty when it is not installed.
+def _find(names: Iterable[str], folders: list[Path]) -> list[str]:
+    """Start of the command line of a program: from the PATH, then from these folders; empty when it is not there.
 
     Not shutil.which: on Windows that looks in the current folder first, which can be the scanned repository."""
     on_path = [Path(p) for p in os.environ.get("PATH", "").split(os.pathsep) if os.path.isabs(p)]
-    for name in ("claude.exe", "claude.cmd") if WINDOWS else ("claude",):
-        for folder in [*on_path, *_install_folders()]:
+    for name in names:
+        for folder in [*on_path, *folders]:
             if (folder / name).is_file() and os.access(folder / name, os.X_OK):
                 return [str(folder / name)]
     return []
 
 
+def _command() -> list[str]:
+    return _find(("claude.exe", "claude.cmd") if WINDOWS else ("claude",), _install_folders())
+
+
 def _capture(*args: str, profile: str = "") -> tuple[int, str, str]:
     """Exit code, output and error output of a short claude command."""
     with _process(list(args), profile) as proc:
-        try:
-            out, err = proc.communicate(timeout=CHECK_LIMIT)
-        except subprocess.TimeoutExpired:
-            raise WriterFailed("Claude Code did not answer in time.")
-        return proc.returncode, out.decode("utf-8", "replace"), err.decode("utf-8", "replace")
+        return _communicate(proc, NAME)
+
+
+def _communicate(proc: subprocess.Popen, name: str) -> tuple[int, str, str]:
+    try:
+        out, err = proc.communicate(timeout=CHECK_LIMIT)
+    except subprocess.TimeoutExpired:
+        raise WriterFailed(f"{name} did not answer in time.")
+    return proc.returncode, out.decode("utf-8", "replace"), err.decode("utf-8", "replace")
 
 
 def _signed_in(profile: str = "") -> bool:
@@ -261,20 +277,24 @@ def _handle_terminate() -> None:
         signal.signal(signal.SIGTERM, _on_terminate)
 
 
+def _without_session() -> dict[str, str]:
+    return {k: v for k, v in os.environ.items() if k not in SESSION_VARS and not k.startswith(SESSION_PREFIXES)}
+
+
 def _environment(profile: str = "") -> dict[str, str]:
-    env = {k: v for k, v in os.environ.items() if k not in SESSION_VARS and not k.startswith(SESSION_PREFIXES)}
+    env = _without_session()
     if not profile:
         return env
     return {**{k: v for k, v in env.items() if k not in ACCOUNT_VARS}, "CLAUDE_CONFIG_DIR": profile}
 
 
-def _start(command: list[str], cwd: str, profile: str, job: _Job | None) -> subprocess.Popen:
+def _start(command: list[str], cwd: str, env: dict[str, str], job: _Job | None, name: str) -> subprocess.Popen:
     options = {"creationflags": subprocess.CREATE_NO_WINDOW} if WINDOWS else {"start_new_session": True}
     try:
         proc = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                cwd=cwd, env=_environment(profile), **options)
-    except OSError:
-        raise WriterStopped("Claude Code could not be started. Run `claude` in a terminal to check it, then try again.")
+                                cwd=cwd, env=env, **options)
+    except (OSError, ValueError):  # ValueError: a null character in the command
+        raise WriterStopped(f"{name} could not be started. Run it in a terminal to check it, then try again.")
     try:
         if job:
             job.add(proc)
@@ -285,20 +305,31 @@ def _start(command: list[str], cwd: str, profile: str, job: _Job | None) -> subp
 
 
 @contextlib.contextmanager
-def _process(args: list[str], profile: str = "") -> Iterator[subprocess.Popen]:
-    """Run claude in an empty folder; on exit from the block, end it and everything it started."""
-    command = _command()
-    if not command:
-        raise WriterStopped("Claude Code was not found. Install it from https://claude.com/claude-code, then try again.")
-    if gone := missing_profile(profile):
-        raise WriterStopped(gone)
+def _folder() -> Iterator[str]:
+    with tempfile.TemporaryDirectory(prefix="ragpack-", ignore_cleanup_errors=True) as path:
+        try:
+            yield path
+        finally:  # Windows keeps the folder while a killed child of the program, which started in it, is ending
+            deadline = time.monotonic() + EXIT_GRACE
+            while os.path.exists(path) and time.monotonic() < deadline:
+                shutil.rmtree(path, ignore_errors=True)
+                time.sleep(0.02)
+
+
+@contextlib.contextmanager
+def run_tree(command: list[str], env: dict[str, str], name: str,
+             files: Mapping[str, str] | None = None) -> Iterator[subprocess.Popen]:
+    """Run a program in a new folder that holds only `files`; on exit, end it and everything it started."""
     _handle_terminate()
-    with tempfile.TemporaryDirectory(prefix="ragpack-", ignore_cleanup_errors=True) as cwd:
+    with _folder() as cwd:
+        for path, text in (files or {}).items():
+            (Path(cwd) / path).parent.mkdir(parents=True, exist_ok=True)
+            (Path(cwd) / path).write_text(text, encoding="utf-8", errors="replace", newline="\n")
         try:
             job = _Job() if WINDOWS else None
-            proc = _start([*command, *args], cwd, profile, job)
+            proc = _start(command, cwd, env, job, name)
         except OSError:
-            raise WriterFailed("Windows did not let ragpack control Claude Code, so it was not used. Try again.")
+            raise WriterFailed(f"Windows did not let ragpack control {name}, so it was not used. Try again.")
         _running.add(proc.pid)
         try:
             yield proc
@@ -310,6 +341,18 @@ def _process(args: list[str], profile: str = "") -> Iterator[subprocess.Popen]:
                 _kill_group(proc.pid)
             proc.wait()
             _running.discard(proc.pid)
+
+
+@contextlib.contextmanager
+def _process(args: list[str], profile: str = "", files: Mapping[str, str] | None = None) -> Iterator[subprocess.Popen]:
+    """Run claude with the account of a profile."""
+    command = _command()
+    if not command:
+        raise WriterStopped("Claude Code was not found. Install it from https://claude.com/claude-code, then try again.")
+    if gone := missing_profile(profile):
+        raise WriterStopped(gone)
+    with run_tree([*command, *args], _environment(profile), NAME, files) as proc:
+        yield proc
 
 
 # --- messages to and from the process ---
@@ -371,13 +414,106 @@ def event_of(line: bytes) -> dict:
     return event if isinstance(event, dict) else {}
 
 
-# --- one document ---
+def events(lines: queue.Queue, name: str, busy: Callable[[], bool] = lambda: False) -> Iterator[dict]:
+    """The events of a program until its output ends. `busy` tells whether one of its tools runs."""
+    deadline = time.monotonic() + TOTAL_LIMIT
+    while True:
+        idle = TOOL_LIMIT if busy() else IDLE_LIMIT
+        left = deadline - time.monotonic()
+        try:
+            if left <= 0:
+                raise queue.Empty
+            line = lines.get(timeout=min(left, idle))
+        except queue.Empty:
+            if time.monotonic() >= deadline:
+                raise WriterFailed(f"{name} took longer than {TOTAL_LIMIT / 60:.0f} minutes. Try again.")
+            raise WriterFailed(f"{name} sent nothing for {idle:.0f} seconds. Try again.")
+        if line is None:
+            return
+        yield event_of(line)
+
+
+# --- an open session ---
 
 class Answer(NamedTuple):
     text: str
     model: str | None  # as the agent reported it
     tokens: dict | None  # {"input", "output"} of the whole session so far
 
+
+class Session:
+    """A running program that takes prompts; a second ask corrects the first answer without resending it."""
+
+    name: ClassVar[str]
+
+    def __init__(self, on_step: Callable[[str], None] | None = None) -> None:
+        self._on_step = on_step or (lambda step: None)
+        self._model: str | None = None
+        self._asked = False
+        self._usable = True  # no prompt is waiting for its result
+
+    def _run(self) -> contextlib.AbstractContextManager[subprocess.Popen]:
+        raise NotImplementedError
+
+    def _prepare(self) -> None:
+        """What has to happen before the first prompt."""
+
+    def _message(self, content: str) -> dict:
+        raise NotImplementedError
+
+    def _read(self) -> dict | None:
+        """The result of the prompt just sent; None when the output ends first."""
+        raise NotImplementedError
+
+    def _answer(self, result: dict) -> Answer:
+        raise NotImplementedError
+
+    def _raise_no_result(self) -> None:
+        raise WriterFailed(f"{self.name} stopped before it finished. Try again.")
+
+    def __enter__(self) -> "Session":
+        self._context = self._run()
+        self._proc = self._context.__enter__()
+        self._output = _Output(self._proc)
+        try:
+            self._prepare()
+        except BaseException:
+            self._usable = False
+            self.__exit__(*sys.exc_info())
+            raise
+        return self
+
+    def __exit__(self, *error: object) -> bool | None:
+        if self._usable:
+            _finish(self._proc)
+        return self._context.__exit__(*error)
+
+    def _check_open(self) -> None:
+        """Before another prompt: drop late events of the last one and see whether the program ended."""
+        with contextlib.suppress(queue.Empty):
+            while self._usable:
+                self._usable = self._output.lines.get_nowait() is not None
+        if not self._usable:
+            raise SessionLost(f"{self.name} ended the session.")
+
+    def ask(self, prompt: str) -> Answer:
+        """Send a prompt and wait for the answer. After a time limit or a lost session, no other ask is possible."""
+        again = self._asked
+        if again:
+            self._check_open()
+        self._asked, self._usable = True, False
+        _post(self._proc, self._message(prompt.encode("utf-8", "replace").decode()))
+        self._on_step("sent")
+        result = self._read()
+        if result is None:
+            if again:
+                raise SessionLost(f"{self.name} ended the session.")
+            self._raise_no_result()
+        self._usable = True
+        return self._answer(result)
+
+
+# --- Claude Code ---
 
 def _note(seen: dict, event: dict) -> None:
     if event.get("type") == "result":
@@ -389,43 +525,19 @@ def _note(seen: dict, event: dict) -> None:
         seen["notice"] = (event.get("message") or {}).get("model") == "<synthetic>"
 
 
-def _read_events(lines: queue.Queue, on_step: Callable[[str], None]) -> dict:
-    """Read until the result of this prompt, or until the output ends."""
-    seen = {"result": None, "model": None, "notice": False}
-    deadline, receiving = time.monotonic() + TOTAL_LIMIT, False
-    while not seen["result"]:
-        left = deadline - time.monotonic()
-        try:
-            if left <= 0:
-                raise queue.Empty
-            line = lines.get(timeout=min(left, IDLE_LIMIT))
-        except queue.Empty:
-            if time.monotonic() >= deadline:
-                raise WriterFailed(f"Claude Code took longer than {TOTAL_LIMIT / 60:.0f} minutes. Try this document again.")
-            raise WriterFailed(f"Claude Code sent nothing for {IDLE_LIMIT:.0f} seconds. Try this document again.")
-        if line is None:
-            break
-        event = event_of(line)
-        if not receiving and event.get("type") in ("stream_event", "assistant"):
-            receiving = True
-            on_step("receiving")
-        _note(seen, event)
-    return seen
-
-
 def _raise_error(result: dict, profile: str) -> None:
     """Map an error result to a fixed message; the agent's own text is only matched, never shown."""
     text, status = str(result.get("result") or ""), result.get("api_error_status")
     if status == 401 or SIGNED_OUT.search(text):
         raise WriterStopped(signed_out(profile))
     if status == 429 or USAGE_LIMIT.search(text):
-        raise WriterStopped("The Claude usage limit is reached. Write the remaining documents after it resets.")
+        raise WriterStopped("The Claude usage limit is reached. Try again after it resets.")
     if status == 404 or UNKNOWN_MODEL.search(text):
         raise WriterStopped("Claude Code cannot use this model. Choose another model.")
     if TOO_LONG.search(text):
-        raise WriterFailed("The code for this document is too large for the model.")
+        raise WriterFailed("The text is too large for the model.")
     code = f" (HTTP {status})" if isinstance(status, int) else ""
-    raise WriterFailed(f"Claude Code reported an error{code}. Try this document again.")
+    raise WriterFailed(f"Claude Code reported an error{code}. Try again.")
 
 
 def _raise_no_result(stderr: bytes) -> None:
@@ -434,7 +546,7 @@ def _raise_no_result(stderr: bytes) -> None:
             version = re.search(r"\d+(\.\d+)+", _capture("--version")[1])
             raise WriterStopped(f"This Claude Code version{' ' + version[0] if version else ''} is not supported. "
                                 "Update Claude Code, then try again.")
-    raise WriterFailed("Claude Code stopped before it finished. Try this document again.")
+    raise WriterFailed("Claude Code stopped before it finished. Try again.")
 
 
 def _main_model(usage: dict) -> str | None:
@@ -459,63 +571,55 @@ def _tokens(usage: dict) -> dict | None:
 
 
 def arguments(choice: Choice) -> list[str]:
-    return [*CLAUDE_ARGS, "--effort", choice.effort, *(["--model", choice.model] if choice.model else [])]
+    return [*CLAUDE_ARGS, *(["--effort", choice.effort] if choice.effort else []),
+            *(["--model", choice.model] if choice.model else [])]
 
 
-class ClaudeCode:
-    """One session of Claude Code for one document; a second ask corrects the first answer without resending it."""
+class ClaudeCode(Session):
+    """One session of Claude Code without tools, for one document."""
+
+    name = NAME
 
     def __init__(self, choice: Choice, on_step: Callable[[str], None] | None = None) -> None:
-        self._choice, self._on_step = choice, on_step or (lambda step: None)
-        self._model: str | None = None
-        self._asked = False
-        self._usable = True  # no prompt is waiting for its result
+        super().__init__(on_step)
+        self._choice = choice
 
-    def __enter__(self) -> "ClaudeCode":
-        self._context = _process(arguments(self._choice), self._choice.profile)
-        self._proc = self._context.__enter__()
-        self._output = _Output(self._proc)
-        return self
+    def _run(self) -> contextlib.AbstractContextManager[subprocess.Popen]:
+        return _process(arguments(self._choice), self._choice.profile)
 
-    def __exit__(self, *error: object) -> bool | None:
-        if self._usable:
-            _finish(self._proc)
-        return self._context.__exit__(*error)
+    def _message(self, content: str) -> dict:
+        return {"type": "user", "message": {"role": "user", "content": content}, "parent_tool_use_id": None}
 
-    def _check_open(self) -> None:
-        """Before another prompt: drop late events of the last one and see whether the program ended."""
-        with contextlib.suppress(queue.Empty):
-            while self._usable:
-                self._usable = self._output.lines.get_nowait() is not None
-        if not self._usable:
-            raise SessionLost("Claude Code ended the session.")
+    def _busy(self) -> bool:
+        return False
 
-    def ask(self, prompt: str) -> Answer:
-        """Send a prompt and wait for the answer. After a time limit or a lost session, no other ask is possible."""
-        again = self._asked
-        if again:
-            self._check_open()
-        self._asked, self._usable = True, False
-        content = prompt.encode("utf-8", "replace").decode()
-        _post(self._proc, {"type": "user", "message": {"role": "user", "content": content}, "parent_tool_use_id": None})
-        self._on_step("sent")
-        seen = _read_events(self._output.lines, self._on_step)
-        if seen["result"] is None:
-            if again:
-                raise SessionLost("Claude Code ended the session.")
-            _raise_no_result(self._output.errors())
-        self._usable = True
+    def _look(self, event: dict) -> None:
+        """Called for each event."""
+
+    def _read(self) -> dict | None:
+        seen, receiving = {"result": None, "model": None, "notice": False}, False
+        for event in events(self._output.lines, NAME, self._busy):
+            if not receiving and event.get("type") in ("stream_event", "assistant"):
+                receiving = True
+                self._on_step("receiving")
+            self._look(event)
+            _note(seen, event)
+            if seen["result"]:
+                break
         self._model = seen["model"] or self._model
-        return self._answer(seen["result"], seen["notice"])
+        return seen["result"] and {**seen["result"], "notice": seen["notice"]}
 
-    def _answer(self, result: dict, notice: bool) -> Answer:
-        if result.get("is_error") or result.get("subtype") != "success" or notice:
+    def _raise_no_result(self) -> None:
+        _raise_no_result(self._output.errors())
+
+    def _answer(self, result: dict) -> Answer:
+        if result.get("is_error") or result.get("subtype") != "success" or result["notice"]:
             _raise_error(result, self._choice.profile)
         if result.get("stop_reason") in ("max_tokens", "refusal"):
-            raise WriterFailed("Claude Code did not give a complete answer for this document. Try it again.")
+            raise WriterFailed("Claude Code did not give a complete answer. Try again.")
         text = str(result.get("result") or "").strip()
         if not text:
-            raise WriterFailed("Claude Code returned an empty answer. Try this document again.")
+            raise WriterFailed("Claude Code returned an empty answer. Try again.")
         usage = result.get("modelUsage")
         usage = usage if isinstance(usage, dict) else {}
         return Answer(text, self._model or _main_model(usage), _tokens(usage))
