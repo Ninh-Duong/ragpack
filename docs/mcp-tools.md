@@ -57,3 +57,7 @@ Results are compact JSON (no indentation) to save agent tokens, and every result
 ## Prompts
 
 `write-pending-docs(repo, profile="standard")` walks an agent through the workflow above: scan, read the tree and code map, write each pending document with citations (fixing `citation_errors`), build the index, and check one answer with `query`.
+
+## Tools of the chat
+
+`ragpack mcp --chat PACK --ledger FILE [--people]` is started by ragpack itself for one question of the [chat](chat.md). It serves other tools than the server above: `search`, `related`, `get_doc`, `read_file`, `get_findings` and, with `--people`, `people`. All of them only read, none takes a `pack` argument, and each call is written to the ledger that the answer is checked against.

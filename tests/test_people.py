@@ -287,7 +287,7 @@ def test_prompt_leaves_out_ai_trivial_and_others(repo, tmp_path):
     pack, ada, model, _ = study(repo, tmp_path, None, handover(f"commit/{first[:10]}"))
     assert re.findall(r"(?m)^=== \[(.*?)\]", model.prompts[0]) == [f"commit/{first[:10]}"]
     assert people.RULES not in model.prompts[0]
-    assert people.estimate(pack, repo, ada) == len(model.prompts[0]) // 4
+    assert ada and len(model.prompts[0]) // 4 <= people.estimate({"commits": 2}) <= people.estimate({"commits": 9999}) == 50_000
 
 
 def test_prompt_keeps_its_budget(repo, tmp_path, monkeypatch):

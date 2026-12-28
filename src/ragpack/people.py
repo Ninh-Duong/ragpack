@@ -174,6 +174,12 @@ def is_you(repo: Path, person_id: str) -> bool:
     return bool(email) and person_id in (_id("", email), _id("", known[1] if known else email))
 
 
+def newest_commit(repo: Path, person_id: str) -> str | None:
+    """The newest commit of a person that a remote has, so its host can name their account."""
+    pushed = set(_git(repo, "rev-list", "--remotes").split())
+    return next((c["hash"] for c in _log(repo) if c["person"] == person_id and c["hash"] in pushed), None)
+
+
 def _write_text(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     temp = path.with_name(f"{path.name}.{secrets.token_hex(4)}.tmp")
@@ -527,7 +533,6 @@ def study(pack: Path, person_id: str, ask: Callable[[str], Answer], comments: li
     return {"handover": text, "skill": bool(rules), "reason": reason}
 
 
-def estimate(pack: Path, repo: Path, person_id: str) -> int:
-    """Rough input tokens of a study without review comments, which add at most COMMENT_CHARS / 4."""
-    person = _find(pack, person_id)
-    return len(_prompt(person, _evidence(pack, repo, person, None))) // 4
+def estimate(person: dict) -> int:
+    """At most about this many input tokens for a study; the history is not read again for a list of people."""
+    return min(PROMPT_CHARS, 10_000 + person["commits"] * (MESSAGE_CHARS + MAX_DIFF)) // 4

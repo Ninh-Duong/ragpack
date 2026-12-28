@@ -142,3 +142,11 @@ def test_utf16_files_are_read_and_personal_data_never_leaves(tmp_path, monkeypat
     assert entry["lines"] == 3 and entry["symbols"][0]["kind"] == "table"
     assert pk.read_file(pack, "t.sql").split("\n")[1] == "2:   Id int, -- ask <email>"
     assert not [p for p in pack.rglob("*") if p.is_file() and b"ann@shop.co" in p.read_bytes()]
+
+
+def test_a_path_with_spaces_can_be_cited():
+    lines = {"db/Create Table.sql": 9}
+    _, cites, errors, _ = pk.check_citations("Made here [db/Create Table.sql:2-4]. See [the notes in a/b.md] and [any words].",
+                                              lines)
+    assert cites == ["db/Create Table.sql:2-4"] and errors == []
+    assert pk.check_citations("Made here [db/Other Table.sql:2].", lines)[2]

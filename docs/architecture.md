@@ -67,7 +67,11 @@ flowchart TD
 | `writers.py` | who can write; runs Claude Code without tools in a process tree that ends with ragpack |
 | `usage.py` | models and remaining usage of an agent, without a model request |
 | `health.py` | check of the agents at the app start, with a cleaned log |
-| `cli.py`, `mcp_server.py` | the two entry points |
+| `agents.py` | the sources of models for the chat: Claude Code, Antigravity, Codex, Claude API, Ollama |
+| `chat_tools.py` | the read-only tools of the chat and the ledger of what they returned |
+| `chat.py` | one question: prompt, check, correction; history and evaluation |
+| `people.py`, `reviews.py` | who knows what from Git; handover and review skill; comments of GitHub and Bitbucket |
+| `cli.py`, `cli_chat.py`, `mcp_server.py` | the entry points |
 
 ## Principles in code
 

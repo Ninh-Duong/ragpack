@@ -15,12 +15,19 @@ from ragpack import pack as pk
 from ragpack.codemap import NO_CONTENT, module_names, module_of
 from ragpack.redact import lines_of, mask_personal, redact_text
 from ragpack.tokens import budget_hits
+from ragpack.validate import STOP
 
 CODE_FILE = "code.jsonl"
 KINDS = ("docs", "files", "code")
 CHUNK_CHARS = 1400  # about 400 tokens. ponytail: characters, not tokens; counting 10,000 chunks takes longer than cutting
 MAX_LINE = 2 * CHUNK_CHARS  # of a longer line only the start is searched
-MAX_PER_FILE = 3  # chunks of one file in a result
+DEPTH = 100  # files of one ranking that count
+RANK_K = 10  # smaller than for query(): the first places of a ranking matter more when many rankings are joined
+CODE_VOTES = 2
+FULL = 3  # first files of a result that show more than one chunk
+MAX_PER_FILE = 3  # chunks of one of them
+QUESTION_WORDS = STOP | set("""a an as at be by do does did how i if in is it me my no of on or show so tell to us was we
+which who whom whose why you your""".split())
 NEIGHBOURS = 3  # chunks added from files next to the best results
 MAX_ITEMS = 30  # of one list of related()
 
@@ -141,31 +148,43 @@ def _wanted(chunk: dict, kind: str | None, module: str | None, names: set[str]) 
                ([chunk["module"]] if own == "code" else {module_of(_file(c), names) for c in chunk["citations"]}))
 
 
-def _fuse(pack: Path, queries: list[str], kind: str | None, module: str | None) -> list[tuple[float, dict]]:
-    """Chunks by reciprocal rank over every query and every way to search, best first."""
+def _key_words(query: str) -> str:
+    """The query without words that every question has; they match comments, not code."""
+    words = [w for w in re.findall(r"[^\W_]+|_", query) if w.lower() not in QUESTION_WORDS]
+    return " ".join(words) or query
+
+
+def _fuse(pack: Path, queries: list[str], kind: str | None, module: str | None) -> list[tuple[float, list[dict]]]:
+    """Files and sections of documents with their chunks, best first, by reciprocal rank over all queries.
+
+    A file has votes for its card, by keyword and vector, and as many for its code. Without that a file with a telling
+    name beats the file that holds the answer."""
     code, docs = _code(pack), index._searcher(pack)
-    fused, found = defaultdict(float), {}
+    fused, chunks = defaultdict(float), defaultdict(dict)
     for q in queries:
-        for source, ranking in ((docs, index._bm25(docs, q)), (docs, index._vector_rank(pack, docs, q)),
-                                (code, index._bm25(code, q))):
-            kept = [c for i in ranking if _wanted(c := source["chunks"][i], kind, module, code["names"])][:100]
-            for rank, c in enumerate(kept, 1):
-                fused[c["id"]] += 1 / (index.RRF_K + rank)
-                found[c["id"]] = c
-    return [(fused[i], found[i]) for i in sorted(fused, key=lambda i: (-fused[i], i))]
+        words = _key_words(q)
+        for source, weight, ranking in ((docs, 1, index._bm25(docs, words)), (docs, 1, index._vector_rank(pack, docs, q)),
+                                        (code, CODE_VOTES, index._bm25(code, words))):
+            seen = {}
+            for i in ranking:
+                c = source["chunks"][i]
+                if len(seen) == DEPTH:
+                    break
+                if not _wanted(c, kind, module, code["names"]):
+                    continue
+                key = c.get("path") or (c["section"] if c["doc"] == "codemap" else c["id"])
+                rank = seen.setdefault(key, len(seen) + 1)
+                chunks[key].setdefault(c["id"], (c["doc"] != "code", rank, c))
+            for key, rank in seen.items():
+                fused[key] += weight / (RANK_K + rank)
+    order = sorted(fused, key=lambda key: (-fused[key], key))
+    return [(fused[key], [c for *_, c in sorted(chunks[key].values(), key=lambda x: x[:2])]) for key in order]
 
 
-def _top(ranked: list[tuple[float, dict]], k: int) -> list[tuple[float, dict]]:
-    """The first k chunks, at most MAX_PER_FILE of one file, so that a long file does not fill the result."""
-    out, per_file = [], defaultdict(int)
-    for score, c in ranked:
-        key = c.get("path") or c["id"]
-        if per_file[key] < MAX_PER_FILE:
-            per_file[key] += 1
-            out.append((score, c))
-        if len(out) == k:
-            break
-    return out
+def _top(ranked: list[tuple[float, list[dict]]], k: int) -> list[tuple[float, dict]]:
+    """The best chunk of the first k files, with more chunks of the very first; a card only for a file without code."""
+    return [(score, c) for place, (score, own) in enumerate(ranked[:k])
+            for c in (own[:MAX_PER_FILE] if place < FULL and own[0]["doc"] == "code" else own[:1]) if c["doc"] == own[0]["doc"]]
 
 
 def _neighbours(pack: Path, ranked: list, top: list) -> list[tuple[float, dict, str]]:
@@ -177,8 +196,8 @@ def _neighbours(pack: Path, ranked: list, top: list) -> list[tuple[float, dict, 
             for other in [*code["edges"].get(path, []), *code["importers"].get(path, [])]:
                 beside.setdefault(other, path)
     out = []
-    for score, c in ranked:
-        path = c.get("path")
+    for score, (c, *_) in ranked:
+        path = _file(c["citations"][0]) if c["citations"] else None
         if path in beside and path not in shown:
             shown.add(path)
             out.append((score, c, f"neighbour of {beside[path]}"))

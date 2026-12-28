@@ -154,15 +154,17 @@ class _Reader:
 
 # ---------- comments ----------
 
-def me(host: dict, token: str) -> str:
-    """The account that owns the token: the login on GitHub, the account id on Bitbucket."""
-    kind = host["kind"]
-    data, _ = _get(kind, f"{API[kind]}/user", token)
-    keys = ("login",) if kind == "github" else ("account_id", "uuid")
-    found = next((data[k] for k in keys if data.get(k)), None) if isinstance(data, dict) else None
-    if not found:
-        raise ReviewError(f"{NAMES[kind]} did not name the account of the token.")
-    return str(found)
+def author(host: dict, commit: str | None, token: str) -> str | None:
+    """The account that wrote a commit: the login on GitHub, the account id on Bitbucket; None when none is linked."""
+    kind, repo = host["kind"], f"{host['owner']}/{host['name']}"
+    if not commit:
+        return None
+    path = f"/repos/{repo}/commits/{commit}" if kind == "github" else f"/repositories/{repo}/commit/{commit}"
+    data, _ = _get(kind, API[kind] + path, token)
+    person = data.get("author") if isinstance(data, dict) else None
+    person = person.get("user") if kind == "bitbucket" and isinstance(person, dict) else person
+    found = person.get("login" if kind == "github" else "account_id") if isinstance(person, dict) else None
+    return str(found) if found else None
 
 
 def comments(host: dict, login: str, token: str, limit: int = 500) -> list[dict]:

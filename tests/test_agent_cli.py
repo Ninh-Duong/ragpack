@@ -8,7 +8,7 @@ from test_write_run import GOOD, agent, pack  # noqa: F401 - fixtures
 
 from ragpack import __version__, cli, health, settings, usage, writers
 
-EMPTY = {"profile": "", "model": "", "effort": "low"}
+EMPTY = {"profile": "", "model": "", "effort": "low", "light": ""}
 
 
 def _json(capsys, *args, code=0):
@@ -50,7 +50,7 @@ def test_every_agent_names_its_provider():
 
 def test_agents_set(account, capsys):
     saved = _json(capsys, "agents", "set", "claude-code", "--profile", account, "--model", "opus", "--effort", "high")
-    assert saved == {"profile": account, "model": "opus", "effort": "high"} == settings.agent("claude-code")
+    assert saved == {"profile": account, "model": "opus", "effort": "high", "light": ""} == settings.agent("claude-code")
     assert _json(capsys, "agents", "set", "claude-code", "--profile", "") == {**saved, "profile": ""}
     for args, text in ((["set", "gpt"], "gpt"), (["set"], "name the agent"), (["--effort", "low"], "agents set"),
                        (["set", "claude-code", "--effort", "ultra"], "effort"),
@@ -108,7 +108,7 @@ def test_flags_apply_to_one_run_and_leave_the_defaults(pack, agent, account, cap
     _json(capsys, *run, "--docs", "ops", "--agent-model", "")
     assert [choice for choice, _ in agent.sessions] == [
         writers.Choice(account, "haiku", "medium"), writers.Choice("", "opus", "max"), writers.Choice(account, "", "medium")]
-    assert settings.agent("claude-code") == {"profile": account, "model": "haiku", "effort": "medium"}
+    assert settings.agent("claude-code") == {"profile": account, "model": "haiku", "effort": "medium", "light": ""}
 
 
 def test_the_state_check_uses_the_choice(sample_repo, agent, account, monkeypatch, capsys):

@@ -4,7 +4,7 @@ import { Agent, AgentFields, AgentValues, mountAgentFields } from "./picker";
 import { loadSources, Source, sources, sourcesError, sourcesLoading, watchSources } from "./sources";
 import { announce, errorBox, esc, statusBadge } from "./ui";
 
-export interface Recent { source: string; model: string; effort: string | null }
+export interface Recent { source: string; profile?: string; model: string; effort: string | null }
 export interface SourcePicker {
   value: () => Omit<Choice, "people"> | undefined;
   /** What is missing before a question can be sent, or "". */
@@ -25,13 +25,13 @@ function card(s: Source, checked: boolean): string {
     ${[ready(s) ? "" : s.hint, s.note].filter(Boolean).map((text) => `<div class="muted">${esc(text)}</div>`).join("")}</label></div>`;
 }
 
-/** The source in the shape of the writing agents. The newest chat of the pack gives the first model and effort. */
+/** The source in the shape of the writing agents. The newest chat of the pack gives the first account, model and effort. */
 function asAgent(s: Source, recent?: Recent): Agent {
   const usable = s.profiles.filter((p) => p.signed_in !== false);
   const first = !s.models.length || s.models.some((m) => !m.id || m.id === "default") ? "" : s.models[0].id;
   const last = recent?.source === s.id ? recent : undefined;
   return { id: s.id, name: s.name, provider: s.provider, single_account: !s.profiles.length, profiles: s.profiles,
-    defaults: { profile: (usable.find((p) => !p.path) ?? usable[0])?.path ?? "", model: last?.model || first, effort: last?.effort || "low" } };
+    defaults: { profile: (usable.find((p) => p.path === last?.profile) ?? usable.find((p) => !p.path) ?? usable[0])?.path ?? "", model: last?.model || first, effort: last?.effort || "low" } };
 }
 
 /** The source of the newest chat, else the first one that is ready. */
