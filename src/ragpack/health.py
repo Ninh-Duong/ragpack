@@ -95,8 +95,8 @@ def _check_model(model: str, listed: list[dict]) -> None:
                   ["Failed step: model", f"Default model: {model}", f"Listed: {', '.join(m['id'] for m in listed)}"])
 
 
-def _probe(chosen: writers.Choice, found: dict) -> None:
-    """All steps in order; the first that fails raises _Failed."""
+def _probe(chosen: writers.Choice, found: dict) -> list[dict]:
+    """All steps in order; the first that fails raises _Failed. Returns the models."""
     if not writers._command():
         raise _Failed("program", "not-found", writers.INSTALL,
                       ["Failed step: program", "claude is not on the PATH and not in its usual folders."])
@@ -121,18 +121,23 @@ def _probe(chosen: writers.Choice, found: dict) -> None:
         raise _Failed("version", "failed", f"Claude Code did not answer as expected. {UPDATE}", log, replies.exit_code)
     _check_model(chosen.model, replies.models)
     found["usage"] = "ok" if usage.known(replies) else "unknown"
+    return replies.models
 
 
-def _claude_code() -> dict:
-    chosen = writers.choice("claude-code")
-    found = {"state": "ready", "profile": Path(chosen.profile).name}
+def claude_code(chosen: writers.Choice) -> tuple[dict, list[dict]]:
+    """Whether Claude Code works with this choice, and its models."""
+    found, models = {"state": "ready", "hint": "", "profile": Path(chosen.profile).name}, []
     try:
-        _probe(chosen, found)
+        models = _probe(chosen, found)
     except _Failed as e:
         found.update(e.found)
     except OSError:  # no temporary folder, for example
         found.update(state="failed", step="program", hint="The check of Claude Code could not run. Try again.")
-    return found
+    return found, models
+
+
+def _claude_code() -> dict:
+    return claude_code(writers.choice("claude-code"))[0]
 
 
 def _own_model() -> dict:
