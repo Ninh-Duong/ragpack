@@ -14,6 +14,15 @@ SECRET_FILES = [".env", ".env.*", "*.pem", "*.key", "*.pfx", "*.p12", "id_rsa*",
 MAX_FILE_BYTES = 1024**2
 
 
+UTF16_MARKS = (b"\xff\xfe", b"\xfe\xff")
+
+
+def decode(data: bytes) -> str:
+    """Text of a file with "\\n" line ends. UTF-16 is read when the file says so, as SQL Server tools write it."""
+    encoding = "utf-16" if data[:2] in UTF16_MARKS else "utf-8"
+    return data.decode(encoding, errors="replace").replace("\r\n", "\n").replace("\r", "\n")
+
+
 def git(repo: Path, *args: str) -> str:
     r = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True,
                        encoding="utf-8", errors="replace")
@@ -71,7 +80,7 @@ def list_files(repo: Path, profile: dict, on_read=None, pack: Path | None = None
         size = full.stat().st_size
         reason = _skip_reason(name, size, len(files), total, profile)
         data = None if reason else full.read_bytes()
-        if data is not None and b"\0" in data[:8192]:
+        if data is not None and b"\0" in data[:8192] and data[:2] not in UTF16_MARKS:
             reason = "binary"
         if reason:
             skipped.append({"path": name, "reason": reason})

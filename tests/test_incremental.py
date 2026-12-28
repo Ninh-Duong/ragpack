@@ -26,7 +26,7 @@ def _manifest(repo: Path) -> dict:
 
 # ---------- US1: incremental scan ----------
 
-def test_each_listed_file_is_read_once(sample_repo, monkeypatch):
+def test_each_listed_file_is_read_once_and_a_new_one_again_for_its_code(sample_repo, monkeypatch):
     import builtins
     import io
     reads = Counter()
@@ -40,7 +40,11 @@ def test_each_listed_file_is_read_once(sample_repo, monkeypatch):
     monkeypatch.setattr(builtins, "open", counted_open)
     pk.scan(sample_repo, "quick")
     files = _manifest(sample_repo)["files"]
-    assert files and all(reads[(sample_repo / f).resolve()] == 1 for f in files), reads
+    # Its code is stored after the scanners named their lines, so a new or changed file is read a second time (015).
+    assert files and all(reads[(sample_repo / f).resolve()] == 2 for f in files), reads
+    reads.clear()
+    pk.scan(sample_repo, "quick")
+    assert all(reads[(sample_repo / f).resolve()] == 1 for f in files), reads
 
 
 def test_rescan_parses_only_the_changed_file(sample_repo, monkeypatch):
@@ -77,7 +81,7 @@ def test_older_format_pack_rescans_in_full(sample_repo):
     pk.scan(sample_repo, "quick")
     pack = pack_dir_for(sample_repo)
     manifest = pk.load_manifest(pack)
-    assert manifest["pack_format_version"] == "1.6"
+    assert manifest["pack_format_version"] == pk.PACK_FORMAT_VERSION
     manifest["pack_format_version"] = "1.1"
     del manifest["incremental"]
     pk.save_manifest(pack, manifest)

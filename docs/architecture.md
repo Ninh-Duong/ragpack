@@ -47,6 +47,8 @@ flowchart TD
 | `security.py` | runs scanners, normalizes findings, renders `security.md` |
 | `codemap.py` | languages, roles, symbols and imports (one parse), modules, annotated folder tree |
 | `graph.py` | import names, resolution to files, PageRank, module dependency diagram |
+| `sql.py` | objects and references of SQL files |
+| `search.py` | code chunks, search over several queries, who uses what |
 | `impact.py` | git changes → modules, documents, importers |
 | `pack.py` | pack format, citation check, `write_doc`, scan pipeline, `read_file` |
 | `freshness.py` | range anchors, re-anchoring on rescan, `ragpack check` report ([freshness.md](freshness.md)) |

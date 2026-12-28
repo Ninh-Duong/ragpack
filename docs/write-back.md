@@ -20,7 +20,7 @@ By default every path in the patch is under `ragpack/.ai-context/`; nothing is a
 | `SKILL.md` | Agent Skills (Claude Code, Claude apps) | frontmatter `name` (`<repo>-knowledge`) and `description`; how to use; references to every written document. The `.ai-context` folder is the skill: copy or link it into `.claude/skills/` to install it |
 | `rules/<module>.md` | Cursor rules (`globs`) and Claude Code path rules (`paths`) | one per module: frontmatter scoped to `<module>/**`, the module summary, a link to its document. Copy into `.cursor/rules/` (as `.mdc`) or `.claude/rules/` |
 
-Not included: `vectors.npy` (binary; rebuild with `ragpack index`) and `repo_path.json` (machine-specific). When files from an earlier write-back exist, the patch contains only the differences. Every file passes secret redaction and local-path scrubbing.
+Not included: `vectors.npy` (binary; rebuild with `ragpack index`), `code.jsonl` (the repository has its code) and `repo_path.json` (machine-specific). When files from an earlier write-back exist, the patch contains only the differences. Every file passes secret redaction and local-path scrubbing.
 
 ## Root pointer (opt-in)
 

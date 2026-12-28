@@ -14,7 +14,7 @@ from functools import partial
 from pathlib import Path
 
 from ragpack import evaluate, writers
-from ragpack.codemap import NO_CONTENT, module_of
+from ragpack.codemap import NO_CONTENT, module_names, module_of
 from ragpack.pack import (
     MAX_READ_LINES,
     SCAN_DOCS,
@@ -110,8 +110,9 @@ def _claude(prompt: str, model: str, api_key: str | None) -> str:
 
 def _without_content(doc_id: str, cmap: dict) -> list[str]:
     """Generated and data files a prompt only names: those of the module, or of the repository for other documents."""
+    names = module_names(cmap)
     return [f["path"] for f in cmap["files"] if f["role"] in NO_CONTENT
-            and (not doc_id.startswith("modules/") or module_doc_id(module_of(f["path"])) == doc_id)]
+            and (not doc_id.startswith("modules/") or module_doc_id(module_of(f["path"], names)) == doc_id)]
 
 
 def _relevant_files(doc_id: str, cmap: dict) -> list[str]:
@@ -123,7 +124,8 @@ def _relevant_files(doc_id: str, cmap: dict) -> list[str]:
     order = {p: i for i, p in enumerate(ranked(cmap))}
     files = [f for f in cmap["files"] if f["role"] not in NO_CONTENT]
     if doc_id.startswith("modules/"):
-        picked = [f for f in files if module_doc_id(module_of(f["path"])) == doc_id]
+        names = module_names(cmap)
+        picked = [f for f in files if module_doc_id(module_of(f["path"], names)) == doc_id]
         return [f["path"] for f in sorted(picked, key=lambda f: order.get(f["path"], 0))]
     want = {"overview": ("docs", "entry"), "architecture": ("entry", "source"),
             "usage": ("entry", "docs", "source"), "ops": ("config", "build", "docs")}.get(doc_id, ("entry", "docs", "source"))
@@ -190,9 +192,9 @@ def _estimate(pack: Path, cmap: dict, doc_id: str) -> int:
 
 def _side_modules(cmap: dict) -> set[str]:
     """Documents of modules that hold only tests or docs, or lie in a folder for tests, docs or specs or a hidden one."""
-    roles: dict[str, set[str]] = {}
+    names, roles = module_names(cmap), {}
     for f in cmap["files"]:
-        roles.setdefault(module_of(f["path"]), set()).add(f["role"])
+        roles.setdefault(module_of(f["path"], names), set()).add(f["role"])
     return {module_doc_id(name) for name, found in roles.items() if found <= {"test", "docs"}
             or any(part.startswith(".") or part in SIDE_FOLDERS for part in name.lower().split("/"))}
 

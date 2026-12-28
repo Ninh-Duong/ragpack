@@ -25,6 +25,21 @@ Both pass this gate.
 
 `manage_task` stays available to Antigravity and could only list background tasks, of which there were none.
 
+## Foundation (T3), 2026-12-28
+
+Measured on a private SQL repository, about 2,400 files, 97% of them SQL. Only numbers are recorded here.
+
+| | Before | After |
+|---|---|---|
+| Modules | One holds 98% of the files | 48, the largest with 284 files |
+| Links between SQL files | 0 | 4,620, of which 4,395 are certain; 2,224 of 2,358 SQL files have one |
+| Masked | Secrets | Also 1,272 addresses and 69 phone numbers |
+| Parsing | | 12 s for the whole repository |
+
+50 links chosen at random were compared with the code by hand: 50 are right (SC-007 asks for 90%).
+
+The code index of this repository has 8,528 chunks (12 MB), is written in 5 s and loads in 3 s.
+
 ## Codex and Ollama
 
 Not installed on this computer, so they are tested against fakes only.

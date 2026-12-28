@@ -21,7 +21,7 @@ Constitution v1.2.0, amended with this feature.
 4. **Ledger.** Every tool call adds one JSON line to a file with the lines it returned. The check of an answer and the progress shown to the user both read it, so an agent cannot cite what it never saw.
 5. **Names, not words.** The check compares names of code objects between claim and cited lines. Comparing words would fail for a Vietnamese answer about English code.
 6. **Module names decide the module.** `module_of(path, names)` takes the deepest folder that is a module of the code map, else the old rule. Old packs and deleted files keep working.
-7. **Code chunks have no vectors.** They are marked `"vector": false`, and their rows in `vectors.npy` stay zero, which search already treats as "none yet".
+7. **Code chunks have no vectors and a file of their own.** `code.jsonl` holds them, one line per file, so a rescan keeps the lines of unchanged files, `query` and its measurements stay as they are, and the code stays out of copies and write-back.
 8. **People are folders outside packs.** Their id is a hash of the address, so no path or file holds an address.
 
 ## Interfaces
@@ -40,8 +40,9 @@ module_names(cmap) -> set[str]
 # redact.py
 mask_personal(text: str) -> str      # "<email>", "<phone>"; used by redact_text, so everywhere
 
-# index.py
-code_chunks(pack) -> [chunk]          # {"id": "code:<path>:<start>-<end>", "doc": "code", "section": "<kind> <name>", "vector": False, ...}
+# search.py
+build_code(pack) -> int               # writes code.jsonl; called by index.build
+code_chunks(pack) -> [chunk]          # {"id": "code:<path>:<start>-<end>", "doc": "code", "section": "<kind> <name>", "path", "module", ...}
 search(pack, queries: list[str], kind: "docs"|"files"|"code"|None = None, module=None, k=10, max_tokens=6000) -> [hit]
 # hit: {"chunk_id", "text", "citations", "score", "status", "tokens", "via": "match" | "neighbour of <path>"}
 related(pack, name: str) -> {"name", "defined_in": [...], "uses": [...], "used_by": [...]}   # items {"path", "lines", "certain": bool}
@@ -126,7 +127,7 @@ Chat events: `{"event": "step", "kind": "sent"|"search"|"related"|"read"|"doc"|"
 
 | Part | Files |
 |---|---|
-| Core (T3 to T5) | `codemap.py`, `graph.py`, `redact.py`, `index.py`, `chat_tools.py`, `chat.py`, `mcp_server.py`, `cli.py` |
+| Core (T3 to T5) | `codemap.py`, `graph.py`, `redact.py`, `index.py`, `search.py`, `chat_tools.py`, `chat.py`, `mcp_server.py`, `cli.py` |
 | Sources | `agents.py`, `writers.py`, `usage.py`, `health.py`, `settings.py` |
 | App | `app/` |
 | Concepts | `concepts.py`, `pack.py`, `llm.py`, `agentfiles.py` |

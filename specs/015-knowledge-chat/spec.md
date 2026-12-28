@@ -220,7 +220,7 @@ Measured on the sample repositories and on a private SQL repository of about 2,4
 
 ## Acceptance Criteria
 
-- [ ] AC-1: Large folders are split, SQL links resolve, addresses and phone numbers are masked (FR-001 to FR-003, SC-007).
+- [x] AC-1: Large folders are split, SQL links resolve, addresses and phone numbers are masked (FR-001 to FR-003, SC-007).
 - [ ] AC-2: Code is searchable, also in Vietnamese and without accents; old packs still answer (FR-004 to FR-007).
 - [x] AC-3: The gate was run with the real Claude Code and Antigravity (FR-008, FR-015).
 - [ ] AC-4: Every source works against a fake: not installed, signed out, hanging, limit reached, unknown model (FR-009, FR-014).

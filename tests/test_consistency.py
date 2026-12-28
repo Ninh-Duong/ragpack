@@ -106,7 +106,7 @@ def test_parallel_write_doc_keeps_every_document(sample_repo):
         assert all(r["ok"] for r in results)
         status = {d["id"]: d["status"] for d in pk.load_manifest(pack)["documents"]}
         assert all(status[i] == "written" for i in ids), status
-    assert pk.load_manifest(pack)["pack_format_version"] == "1.6"
+    assert pk.load_manifest(pack)["pack_format_version"] == pk.PACK_FORMAT_VERSION
 
 
 def _module_doc_after(repo, change) -> str:

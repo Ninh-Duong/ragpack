@@ -228,7 +228,7 @@ def test_document_stays_fresh_when_its_lines_are_no_longer_hidden(sample_repo, o
     assert _stale(old_pack) == [] and freshness.report(old_pack)["moved_citations"] == []  # before the rescan
     pk.scan(sample_repo, "quick")
     manifest, (entry, meta) = pk.load_manifest(old_pack), _usage(old_pack)
-    assert manifest["pack_format_version"] == "1.6" and manifest["redactions"][LIMITS] == [3]
+    assert manifest["pack_format_version"] == pk.PACK_FORMAT_VERSION and manifest["redactions"][LIMITS] == [3]
     assert manifest["incremental"]["files_reused"] == 0  # a full scan
     assert entry["status"] == "written" and "stale_citations" not in entry
     assert entry["anchors"] == meta["anchors"] and set(entry["anchors"]) == set(before)

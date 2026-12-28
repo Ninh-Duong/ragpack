@@ -7,6 +7,8 @@
 - The pack itself, when `--out` is a folder of the repository.
 - Secret values. A line holding a secret is replaced by `[REDACTED:<type>]` everywhere ragpack shows file content: `read_file`, prompts to a model, and every MCP result.
 
+- Personal data in file content: an e-mail address becomes `<email>` and a phone number `<phone>`, wherever secrets are hidden. Addresses of reserved example domains stay readable. Names of people are not recognised, and a phone number is found only in a usual written form.
+
 Lines are redacted when a scanner reports them or when a built-in pattern matches. The built-in patterns work even when gitleaks is not installed:
 
 - private keys: the whole PEM block, from the `BEGIN … PRIVATE KEY` line to its `END` line (or the end of the file);

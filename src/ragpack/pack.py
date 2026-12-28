@@ -12,9 +12,9 @@ from pathlib import Path
 from ragpack import __version__, codemap, ingest, jsonio, profiles, security
 from ragpack.paths import pack_dir_for, path_hash
 from ragpack.progress import Progress
-from ragpack.redact import lines_of, redact_text, scrub_paths
+from ragpack.redact import lines_of, mask_personal, redact_text, scrub_paths
 
-PACK_FORMAT_VERSION = "1.6"  # raise it when the rules in redact.py change: a full scan applies them everywhere
+PACK_FORMAT_VERSION = "1.7"  # raise it when the rules in redact.py change: a full scan applies them everywhere
 SCAN_DOCS = ("tree", "security")  # written by the scan, not by an agent
 MODEL_DOCS = ["overview", "architecture", "usage", "ops"]
 BRIEFS = {
@@ -182,6 +182,7 @@ def write_doc(pack: Path, doc_id: str, title: str, body: str, writer: dict | Non
     # Agents may paste absolute paths or secrets; neither may reach the pack.
     (body, hits), (title, title_hits) = (redact_text(scrub_paths(t, repo)) for t in (body, title))
     redacted = len(hits) + len(title_hits)
+    body, title = mask_personal(body), mask_personal(title)
     with jsonio.locked(pack / "manifest.json"):  # no concurrent write_doc loses its manifest entry
         manifest = load_manifest(pack)
         entry = next((d for d in manifest["documents"] if d["id"] == doc_id), None)
@@ -247,7 +248,7 @@ class _FilePass:
 
     def __call__(self, path: str, data: bytes) -> None:
         digest = hashlib.sha256(data).hexdigest()
-        text = data.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")  # as read_text
+        text = ingest.decode(data)
         self.hashes[path] = digest
         if path in self.watch and self.previous.get(path) != digest:
             self.texts[path] = text
@@ -309,7 +310,7 @@ def _documents(cmap: dict, prof: dict, old: dict | None, changed: set[str], extr
     modules = [m for m in cmap["modules"] if m["name"] != "(root)"][:limit]
     wanted = MODEL_DOCS + [module_doc_id(m["name"]) for m in modules] + list(extra)  # extra: ragpack.toml pages
     old_docs = {d["id"]: d for d in (old or {}).get("documents", [])}
-    stale_modules = {module_doc_id(codemap.module_of(f)) for f in changed}
+    stale_modules = {module_doc_id(codemap.module_of(f, codemap.module_names(cmap))) for f in changed}
     docs = [{"id": "tree", "status": "written", "citations": []},
             {"id": "security", "status": "written", "citations": []}]
     for doc_id in wanted:
@@ -326,7 +327,8 @@ def brief(doc_id: str, cmap: dict) -> str:
         return BRIEFS[doc_id]
     mod = next((m for m in cmap["modules"] if module_doc_id(m["name"]) == doc_id), None)
     name = mod["name"] if mod else doc_id[8:]
-    files = [f["path"] for f in cmap["files"] if codemap.module_of(f["path"]) == name][:30]
+    names = codemap.module_names(cmap)
+    files = [f["path"] for f in cmap["files"] if codemap.module_of(f["path"], names) == name][:30]
     return BRIEFS["module"].format(name=name, files=", ".join(files))
 
 
@@ -536,9 +538,9 @@ def read_file(pack: Path, path: str, start: int = 1, end: int | None = None) -> 
     if path not in manifest["files"]:
         raise ValueError(f"{path} is not a scanned file of this pack")
     repo = repo_root(pack)
-    text = (repo / path).read_text(encoding="utf-8", errors="replace")
+    text = ingest.decode((repo / path).read_bytes())
     redacted, _ = redact_text(text, set(manifest["redactions"].get(path, [])))
-    lines = [line.rstrip("\r\n") for line in lines_of(redacted)]  # "\n" only: scanner line numbers
+    lines = [line.rstrip("\r\n") for line in lines_of(mask_personal(redacted))]  # "\n" only: scanner line numbers
     end = min(end or len(lines), start + MAX_READ_LINES - 1, len(lines))
     return "\n".join(f"{i}: {lines[i - 1]}" for i in range(max(start, 1), end + 1))
 

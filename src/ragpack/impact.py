@@ -5,7 +5,7 @@ import subprocess
 from pathlib import Path
 
 from ragpack import graph
-from ragpack.codemap import module_of
+from ragpack.codemap import module_names, module_of
 from ragpack.pack import load_json, load_manifest, module_doc_id, repo_root
 
 REVISION = re.compile(r"^[\w./@^~{}:+-]+$")
@@ -33,7 +33,7 @@ def impact(pack: Path, base: str | None = None) -> dict:
     """Changed paths, their modules, the documents they affect and the files that import them (no content)."""
     changed = changed_files(repo_root(pack), base)
     cmap = load_json(pack, "codemap.json", {"modules": [], "files": []})
-    modules = sorted({module_of(p) for p in changed})
+    modules = sorted({module_of(p, module_names(cmap)) for p in changed})
     by = graph.importers(cmap)
     importers = sorted({i for p in changed for i in by.get(p, [])} - set(changed))
     stale = {module_doc_id(m) for m in modules} | {"tree"} if changed else set()

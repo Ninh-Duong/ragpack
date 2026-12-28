@@ -82,8 +82,9 @@ def get_codemap(pack: str, module: str | None = None, offset: int = 0, limit: in
     if module is None:
         items = cmap["modules"]
     else:
-        from ragpack.codemap import module_of
-        items = [f for f in cmap["files"] if module_of(f["path"]) == module]
+        from ragpack.codemap import module_names, module_of
+        names = module_names(cmap)
+        items = [f for f in cmap["files"] if module_of(f["path"], names) == module]
     offset, limit = max(offset, 0), min(max(limit, 1), 1000)
     end = offset + limit
     return _out({"items": items[offset:end], "total": len(items), "offset": offset,

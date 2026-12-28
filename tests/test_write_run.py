@@ -411,7 +411,7 @@ def test_writer_is_stored_and_kept_on_rescan(sample_repo, pack, agent):
     (sample_repo / "Makefile").write_text("changed:\n\techo\n", encoding="utf-8")
     pk.scan(sample_repo, "quick")
     manifest = pk.load_manifest(pack)
-    assert manifest["pack_format_version"] == "1.6" and manifest["writer"] == CLAUDE
+    assert manifest["pack_format_version"] == pk.PACK_FORMAT_VERSION and manifest["writer"] == CLAUDE
     assert _entry(pack, "overview")["status"] == "stale" and _entry(pack, "overview")["writer"] == CLAUDE
     assert pk.read_document(pk.doc_path(pack, "overview"))[0]["writer"] == CLAUDE
     assert _entry(pack, "usage")["writer"] == {"kind": "agent"}

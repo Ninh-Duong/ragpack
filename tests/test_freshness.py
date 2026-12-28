@@ -52,7 +52,7 @@ def test_write_doc_stores_anchors(sample_repo):
     assert len(anchor) == 16 and int(anchor, 16) >= 0
     assert meta["anchors"]["README.md"] is None
     assert _entry(pack)["anchors"] == meta["anchors"]
-    assert pk.load_manifest(pack)["pack_format_version"] == "1.6"
+    assert pk.load_manifest(pack)["pack_format_version"] == pk.PACK_FORMAT_VERSION
 
 
 def test_unrelated_edit_keeps_document_written(sample_repo):
