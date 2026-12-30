@@ -15,7 +15,7 @@ import tempfile
 from contextlib import contextmanager
 from pathlib import Path
 
-from ragpack import index, profiles
+from ragpack import index, profiles, programs
 from ragpack import pack as pk
 
 BENCH_DIR = Path(__file__).resolve().parents[2] / "bench"
@@ -119,7 +119,7 @@ def _git_repo(src: Path, dest: Path) -> None:
     shutil.copytree(src, dest)
     env = {**os.environ, **GIT_IDENTITY}
     for args in (["init", "-q"], ["add", "-A"], ["commit", "-q", "-m", "bench sample"]):
-        subprocess.run(["git", "-C", str(dest), *args], check=True, capture_output=True, env=env)
+        subprocess.run([programs.git_program(), "-C", str(dest), *args], check=True, capture_output=True, env=env)
 
 
 def prepare(name: str, bench_dir: Path, work: Path) -> tuple[Path, dict]:

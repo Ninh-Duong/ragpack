@@ -1,6 +1,7 @@
 """Command line: ragpack <command> [options]. Exit 0 ok, 1 user error, 2 internal failure."""
 
 import argparse
+import contextlib
 import json
 import re
 import sys
@@ -59,7 +60,7 @@ def _agent_choice(args, writer: str):
     from ragpack import writers
     flags = (args.agent_profile, args.agent_model, args.effort)
     if writer in writers.AGENTS:
-        return writers.choice(writer, *flags)
+        return writers.choice(writer, *flags, args.light_model)
     if any(f is not None for f in flags):
         raise ValueError("--agent-profile, --agent-model and --effort need --writer claude-code")
     return None
@@ -90,7 +91,8 @@ def _generate(args, pack: Path, writer: str, choice, docs: list[str], progress) 
     from ragpack import llm
     provider, model, kw = _model_args(args) if writer == "own-model" else (writer, None, {})
     try:
-        return llm.generate(pack, provider, model, _emit if args.progress else None, docs, choice, progress, **kw)
+        return llm.generate(pack, provider, model, _emit if args.progress else None, docs, choice, progress,
+                            choice.light if choice else args.light_model, **kw)
     except KeyboardInterrupt:
         _end_process()
         raise
@@ -167,6 +169,9 @@ def cmd_scan(args):
     writer = _scan_writer(args)
     progress = Progress(_emit if args.progress else None, documents=writer[0] != "none", scan=True)
     s = scan(Path(args.repo), args.profile, args.out, stage, progress)
+    from ragpack.cli_chat import save_people
+    if problem := save_people(Path(args.repo), Path(s["pack"])):
+        s["skipped_checks"].append({"check": "people", "reason": problem})
     if writer[0] == "none" or _write_docs(args, s, writer, stage, progress):
         progress.finish()
     if args.progress:  # one JSON object per line, so the app can stream it
@@ -220,6 +225,13 @@ def cmd_documents(args):
     _print(args, rows, "\n".join([*lines, f"x: written by default, {total:,} input tokens (estimate)"]))
 
 
+def cmd_skill(args):
+    from ragpack import agentfiles
+    from ragpack.paths import resolve_pack
+    path = str(agentfiles.write_skill(resolve_pack(args.pack), args.out))
+    _print(args, {"path": path}, f"Wrote {path}")
+
+
 def _agent_row(agent_id: str) -> dict:
     from ragpack import settings, writers
     return {"id": agent_id, "name": writers.WRITERS[agent_id][0], "provider": PROVIDERS[agent_id], "single_account": False,
@@ -230,13 +242,13 @@ def _agent_text(a: dict) -> str:
     signed = {True: "signed in", False: "not signed in", None: "sign-in unknown"}
     d = a["defaults"]
     lines = [f"{a['id']}: {a['name']} ({a['provider']})", f"  defaults: profile {d['profile'] or 'default account'}, "
-             f"model {d['model'] or 'default'}, effort {d['effort']}"]
+             f"model {d['model'] or 'default'}, effort {d['effort']}, modules by {d['light'] or 'the same model'}"]
     return "\n".join(lines + [f"  {p['name']}: {signed[p['signed_in']]} {p['path']}".rstrip() for p in a["profiles"]])
 
 
 def cmd_agents(args):
     from ragpack import settings, writers
-    flags = (args.profile, args.model, args.effort)
+    flags = (args.profile, args.model, args.effort, args.light)
     if args.action == "set":
         if not args.agent:
             raise ValueError("name the agent: ragpack agents set <id>")
@@ -244,7 +256,7 @@ def cmd_agents(args):
         _print(args, r, json.dumps(r, indent=1))
         return
     if any(f is not None for f in flags):
-        raise ValueError("--profile, --model and --effort need: ragpack agents set <id>")
+        raise ValueError("--profile, --model, --effort and --light need: ragpack agents set <id>")
     r = {"default": settings.load()["writer"], "agents": [_agent_row(i) for i in writers.AGENTS]}
     _print(args, r, "\n".join([f"Default: {r['default'] or 'not chosen'}", *map(_agent_text, r["agents"])]))
 
@@ -334,8 +346,12 @@ def cmd_version(args):
 
 
 def cmd_mcp(args):
-    from ragpack.mcp_server import main
-    main()
+    from ragpack import mcp_server
+    if args.chat:
+        if not args.ledger:
+            raise ValueError("--chat needs --ledger")
+        return mcp_server.chat_main(args.chat, args.ledger, args.people)
+    mcp_server.main()
 
 
 ENTRY_KEPT = "The repository list could not be changed, so the entry is still there. Remove it later: ragpack repos --remove"
@@ -394,30 +410,33 @@ def cmd_settings(args):
         r = settings.set_key(sys.stdin.readline())
     elif args.action == "remove-key":
         r = settings.remove_key()
+    elif args.action == "set-token":
+        r = settings.set_token(args.key, sys.stdin.readline())
+    elif args.action == "remove-token":
+        r = settings.remove_token(args.key)
     else:
         r = settings.load()
     _print(args, r, json.dumps(r, indent=1))
 
 
 def cmd_show(args):
+    from ragpack.concepts import related
     from ragpack.pack import doc_path, load_json, load_manifest, read_document
     from ragpack.paths import resolve_pack
     pack = resolve_pack(args.pack)
-    manifest = load_manifest(pack)
-    docs = {}
+    manifest, links, docs = load_manifest(pack), related(pack), {}
     for d in manifest["documents"]:
         p = doc_path(pack, d["id"])
         docs[d["id"]] = {"status": d["status"]}
         if p.is_file():
             docs[d["id"]]["meta"], docs[d["id"]]["body"] = read_document(p)
+            docs[d["id"]]["related"] = links.get(d["id"], [])
     _print(args, {"manifest": manifest, "documents": docs, "findings": load_json(pack, "findings.json", []),
                   "eval": load_json(pack, "eval/report.json")})
 
 
 def cmd_open_citation(args):
-    import shutil
-    import subprocess
-
+    from ragpack import programs
     from ragpack.pack import load_manifest, repo_root
     from ragpack.paths import resolve_pack
     from ragpack.storage import open_path
@@ -426,12 +445,13 @@ def cmd_open_citation(args):
     if path not in load_manifest(pack)["files"]:
         raise ValueError(f"{path} is not a scanned file of this pack")
     target = repo_root(pack) / path
-    line = lines.split("-")[0] or "1"
-    if shutil.which("code"):
-        subprocess.run([shutil.which("code"), "-g", f"{target}:{line}"], check=False)
+    line = int(lines.split("-")[0] or "1")
+    if editor := programs.vscode():
+        programs.start([editor, "-g", f"{target}:{line}"])
     else:
+        target = target.parent  # the default program of a script would run it
         open_path(target)
-    _print(args, {"opened": str(target), "line": int(line)}, f"Opened {target}:{line}")
+    _print(args, {"opened": str(target), "line": line}, f"Opened {target}" + (f":{line}" if editor else ""))
 
 
 def cmd_open_link(args):
@@ -514,6 +534,10 @@ def cmd_delete(args):
         print("Nothing was deleted.")
         return 1
     r = storage.delete(pack)
+    if args.with_chats:
+        from ragpack import chat, people
+        chat.delete(pack)
+        people.delete(pack)
     kept = f"\nThe folder stays, because it holds other files: {', '.join(r['kept'][:5])}" if r.get("kept") else ""
     entry = f"\n{ENTRY_KEPT} <repository>" if r.get("entry_kept") else ""
     _print(args, r, f"Deleted {pack} ({_bytes(r['bytes'])} freed).{kept}{entry}")
@@ -548,9 +572,10 @@ def _desktop_commands(add) -> None:
         c = add(name, help=f"{name} the ragpack MCP server for an AI client")
         c.add_argument("client", choices=["claude-code", "claude-desktop", "codex", "antigravity"])
         c.set_defaults(func=cmd_connect)
-    st = add("settings", help="writer and own-model settings; set-key reads the key from stdin")
-    st.add_argument("action", nargs="?", choices=["show", "set", "set-key", "remove-key"], default="show")
-    st.add_argument("key", nargs="?")
+    st = add("settings", help="writer and own-model settings; set-key and set-token read the secret from stdin")
+    st.add_argument("action", nargs="?", default="show",
+                    choices=["show", "set", "set-key", "remove-key", "set-token", "remove-token"])
+    st.add_argument("key", nargs="?", help="for a token: github or bitbucket")
     st.add_argument("value", nargs="?")
     st.set_defaults(func=cmd_settings)
     sh = add("show", help="everything the app needs to display a pack")
@@ -582,6 +607,7 @@ def _storage_commands(add) -> None:
     d = add("delete", help="delete the data of a pack; the repository is not changed")
     d.add_argument("pack")
     d.add_argument("--yes", action="store_true", help="do not ask; needed with --json or without a terminal")
+    d.add_argument("--with-chats", action="store_true", help="also its chats and the data about people")
     d.set_defaults(func=cmd_delete)
 
 
@@ -593,6 +619,7 @@ def _agent_commands(add) -> None:
     a.add_argument("--profile", help='folder of the account; "" for the default account')
     a.add_argument("--model", help='"" for the default model of the agent')
     a.add_argument("--effort", help="low, medium, high, xhigh or max")
+    a.add_argument("--light", metavar="NAME", help='lighter model for module documents; "" for the same model')
     a.set_defaults(func=cmd_agents)
     u = add("usage", help="what is left of the plan, and the models of the agent; starts no model request")
     u.add_argument("agent")
@@ -604,6 +631,10 @@ def _agent_commands(add) -> None:
     d = add("documents", help="documents a model writes, with their estimated input tokens")
     d.add_argument("pack")
     d.set_defaults(func=cmd_documents)
+    k = add("skill", help="write a SKILL.md with the commands and conventions of the repository")
+    k.add_argument("pack")
+    k.add_argument("--out", type=Path, required=True, metavar="FOLDER")
+    k.set_defaults(func=cmd_skill)
 
 
 def _writer_flags(p) -> None:
@@ -612,6 +643,7 @@ def _writer_flags(p) -> None:
                    help='account of the agent, for this run; default: saved profile, "" for the default account')
     p.add_argument("--agent-model", metavar="NAME", help='model of the agent, for this run; "" for its default model')
     p.add_argument("--effort", help="effort of the agent, for this run: low, medium, high, xhigh or max")
+    p.add_argument("--light-model", metavar="NAME", help='model for module documents, for this run; "" for the same model')
     p.add_argument("--docs", metavar="default|all|ID,ID",
                    help="documents to write; default: pending and stale ones without modules of tests, docs, specs and "
                         "hidden folders; all: every pending and stale one; ids: these, also when already written")
@@ -641,6 +673,7 @@ def _write_commands(add, sub) -> None:
 
 
 def parser() -> argparse.ArgumentParser:
+    from ragpack import cli_chat
     p = argparse.ArgumentParser(prog="ragpack", description="Scan a repository into a RAG Pack.")
     p.add_argument("--version", action="version", version=__version__)
     common = argparse.ArgumentParser(add_help=False)
@@ -672,16 +705,31 @@ def parser() -> argparse.ArgumentParser:
     c.add_argument("pack")
     c.add_argument("--exit-code", action="store_true", help="exit 1 when documents are stale or citations broken")
     c.set_defaults(func=cmd_check)
-    for name, func in (("profiles", cmd_profiles), ("mcp", cmd_mcp),
+    m = add("mcp", help="MCP server for AI clients")
+    m.add_argument("--chat", metavar="PACK", help="only the read-only tools of the chat, for this pack")
+    m.add_argument("--ledger", metavar="FILE", help="with --chat: where every tool call is noted")
+    m.add_argument("--people", action="store_true", help="with --chat: also who changed which module")
+    m.set_defaults(func=cmd_mcp)
+    for name, func in (("profiles", cmd_profiles),
                        ("clients", cmd_clients), ("writers", cmd_writers), ("version", cmd_version)):
         add(name).set_defaults(func=func)
     _agent_commands(add)
     _desktop_commands(add)
     _storage_commands(add)
+    cli_chat.register(add, _writer_flags)
     return p
 
 
+def _utf8() -> None:
+    """Pipes of Windows use the code page of the computer, which cannot hold every language."""
+    for stream in (sys.stdin, sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure") and not stream.isatty():
+            with contextlib.suppress(OSError, ValueError):  # already read, or closed
+                stream.reconfigure(encoding="utf-8")
+
+
 def main(argv: list[str] | None = None) -> int:
+    _utf8()
     args = parser().parse_args(argv)
     try:
         return args.func(args) or 0  # a command may return its own exit code (check --exit-code)

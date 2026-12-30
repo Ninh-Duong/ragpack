@@ -3,11 +3,12 @@
 import re
 import threading
 from collections import defaultdict
+from collections.abc import Collection
 from pathlib import Path
 
-from ragpack import graph
+from ragpack import graph, ingest, sql
 from ragpack.paths import assets_dir
-from ragpack.redact import redact_text
+from ragpack.redact import clean
 
 ENTRY_NAMES = {"main.py", "__main__.py", "cli.py", "app.py", "manage.py", "main.go", "main.rs",
                "index.js", "index.ts", "main.ts", "server.js", "program.cs", "main.java"}
@@ -21,6 +22,8 @@ _GENERATED = re.compile(r".+\.lock|.+\.min\.(?:js|mjs|cjs|css)|.+\.map|.+\.gener
 DATA_EXT = {".csv", ".tsv", ".jsonl"}
 LARGE_DATA_EXT = {".json", ".xml", ".sql"}  # data only when large: small ones are settings, schemas and migrations
 LARGE_DATA_BYTES = 50 * 1024
+MODULE_FILES = 200  # a larger folder is split into modules of its subfolders
+MODULE_SPLITS = 3
 NO_CONTENT = ("generated", "data")  # roles whose content no prompt carries
 _MAIN_GUARD = re.compile(r"""^if __name__ == (?:"__main__"|'__main__')""", re.M)
 
@@ -82,6 +85,8 @@ def _flatten(items, out, parent=None):
 
 def parse_source(text: str, language: str | None) -> tuple[list[dict], list[str]]:
     """(symbols, import names) from one parse; both empty when no parser is installed for the language."""
+    if language == "sql":
+        return sql.parse(text)
     pack, installed = _pack()
     if not language or language not in installed:
         return [], []
@@ -108,8 +113,15 @@ def first_comment(text: str) -> str:
     return m.group(1).strip().strip('"\'*/ ')[:200] if m else ""
 
 
+def _role(path: str, text: str, language: str | None) -> str:
+    """role() with the content of SQL files: a long procedure is code, a file of rows is data."""
+    if language != "sql":
+        return role(path, len(text.encode("utf-8")))
+    return "data" if sql.mostly_inserts(text) else role(path)
+
+
 def file_entry(repo: Path, path: str) -> dict:
-    return entry_from_text(path, (repo / path).read_text(encoding="utf-8", errors="replace"))
+    return entry_from_text(path, ingest.decode((repo / path).read_bytes()))
 
 
 def entry_from_text(path: str, text: str, parse: bool = True) -> dict:
@@ -119,9 +131,9 @@ def entry_from_text(path: str, text: str, parse: bool = True) -> dict:
     lang = detect_language(path)
     name = path.rsplit("/", 1)[-1].lower()
     syms, names = parse_source(text, lang) if parse else ([], [])
-    entry = {"path": path, "language": lang, "summary": first_comment(redact_text(text[:2000])[0]),
+    entry = {"path": path, "language": lang, "summary": first_comment(clean(text[:2000])),
              "lines": text.count("\n") + (not text.endswith("\n") and bool(text)),
-             "role": role(path, len(text.encode("utf-8"))),
+             "role": _role(path, text, lang),
              "entry_point": name in ENTRY_NAMES or (lang == "python" and bool(_MAIN_GUARD.search(text))),
              "symbols": syms, "import_names": names}
     if not parse:
@@ -129,13 +141,49 @@ def entry_from_text(path: str, text: str, parse: bool = True) -> dict:
     return entry
 
 
-def module_of(path: str) -> str:
+def module_of(path: str, names: Collection[str] = ()) -> str:
+    """The module of a file: its deepest folder among `names` (module_names of the code map), else by the folder rule."""
     parts = path.split("/")
+    for depth in range(len(parts) - 1, 0, -1) if names else ():
+        if (folder := "/".join(parts[:depth])) in names:
+            return folder
     if len(parts) == 1:
         return "(root)"
     if parts[0] in {"src", "lib", "packages", "apps"} and len(parts) > 2:
         return f"{parts[0]}/{parts[1]}"
     return parts[0]
+
+
+def module_names(cmap: dict) -> set[str]:
+    return {m["name"] for m in cmap.get("modules", [])}
+
+
+def _split(name: str, paths: list[str]) -> dict[str, list[str]]:
+    """Files of a large module by subfolder; files beside the subfolders stay in it. One lone subfolder is passed over."""
+    folder = name
+    while True:
+        out = defaultdict(list)
+        for p in paths:
+            rest = p[len(folder) + 1:].split("/")
+            out[f"{folder}/{rest[0]}" if len(rest) > 1 else name].append(p)
+        if len(out) != 1 or name in out:
+            return dict(out) if len(out) > 1 + (name in out) else {name: paths}
+        folder = next(iter(out))
+
+
+def modules_of(paths: list[str]) -> dict[str, list[str]]:
+    """{module name: files}: the folder rule, with folders of more than MODULE_FILES files split at most 3 times."""
+    groups = defaultdict(list)
+    for p in paths:
+        groups[module_of(p)].append(p)
+    for _ in range(MODULE_SPLITS):
+        split = {}
+        for name, files in groups.items():
+            split.update(_split(name, files) if len(files) > MODULE_FILES and name != "(root)" else {name: files})
+        if len(split) == len(groups):
+            break
+        groups = split
+    return dict(groups)
 
 
 def _dir_stats(entries: list[dict]) -> dict:
@@ -188,17 +236,18 @@ def build_codemap(repo: Path, files: list[str]) -> dict:
 def assemble(entries: list[dict]) -> dict:
     """The code map from file entries: imports resolved to files, modules sorted by size, then the entries."""
     graph.resolve(entries)
+    module = {p: name for name, paths in modules_of([e["path"] for e in entries]).items() for p in paths}
     groups = defaultdict(list)
     for e in entries:
-        groups[module_of(e["path"])].append(e)
-    tested = {module_of(p) for e in entries if e["role"] == "test" for p in [e["path"], *e["imports"]]}
+        groups[module[e["path"]]].append(e)
+    tested = {module[p] for e in entries if e["role"] == "test" for p in [e["path"], *e["imports"]]}
     modules = [{
         "name": name, "path": name if name != "(root)" else "",
         "files": len(es), "lines": sum(e["lines"] for e in es),
         "languages": sorted({e["language"] for e in es if e["language"]}),
         "entry_points": [e["path"] for e in es if e["entry_point"]],
         "has_tests": name in tested,
-        "depends_on": sorted({module_of(t) for e in es for t in e["imports"]} - {name}),
+        "depends_on": sorted({module[t] for e in es for t in e["imports"]} - {name}),
     } for name, es in groups.items()]
     modules.sort(key=lambda m: -m["lines"])
     return {"modules": modules, "files": entries}

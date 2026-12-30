@@ -125,7 +125,7 @@ def test_scan_stores_imports_and_rescans_keep_them(sample_repo, python_parser):
     (sample_repo / "src/app/extra.py").write_text("X = 1\n", encoding="utf-8")
     pk.scan(sample_repo, "quick")
     manifest = pk.load_manifest(pack)
-    assert manifest["pack_format_version"] == "1.6" and manifest["incremental"]["files_parsed"] == 1
+    assert manifest["pack_format_version"] == pk.PACK_FORMAT_VERSION and manifest["incremental"]["files_parsed"] == 1
     files = {f["path"]: f for f in pk.load_json(pack, "codemap.json")["files"]}
     assert files["src/app/main.py"]["imports"] == ["src/app/__init__.py", "src/app/extra.py"]  # reused, re-resolved
     assert files["tests/test_main.py"]["import_names"] == ["app.main", "app.main.Converter"]
@@ -195,7 +195,7 @@ def test_impact_cli_and_mcp(sample_repo, python_parser, capsys):
 
 def test_impact_reports_a_missing_git(sample_repo, monkeypatch):
     pack = _impact_repo(sample_repo)
-    monkeypatch.setattr(imp.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 128, "", "fatal: x"))
+    monkeypatch.setattr(imp.programs.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 128, b"", b"fatal: x"))
     with pytest.raises(ValueError, match="git diff failed: fatal: x"):
         imp.impact(pack)
 

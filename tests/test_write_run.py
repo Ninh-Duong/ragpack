@@ -14,6 +14,10 @@ from ragpack.paths import pack_dir_for
 
 GOOD = "## About\n\nIt runs with make [Makefile:4-5]."
 BAD = "Wrong secret-words [Makefile:1-999]."
+CONCEPTS = json.dumps({
+    "concepts": [{"name": "Runner", "purpose": "Runs the converter.", "files": ["src/app/main.py:4-6"]},
+                 {"name": "Helper", "purpose": "Doubles a value.", "files": ["src/app/util.py:1-2"]}],
+    "relations": [{"from": "Runner", "to": "Helper", "verb": "starts"}], "reading_order": ["Runner", "Helper"]})
 CLAUDE = {"kind": "agent", "name": "claude-code", "model": "test-model"}
 
 
@@ -58,7 +62,9 @@ def agent(monkeypatch):
             self.asked.append(prompt)
             fake.prompts.append(prompt)
             self.on_step("sent")
-            text = fake.reply(self.asked[0].split('Write the "')[1].split('"')[0], prompt)
+            doc_id = self.asked[0].split('Write the "')[1].split('"')[0]
+            text = fake.reply(doc_id, prompt)
+            text = CONCEPTS if (doc_id, text) == ("concepts", GOOD) else text  # its good answer is JSON
             self.on_step("receiving")
             return writers.Answer(text, "test-model", fake.tokens(len(self.asked)))
 
@@ -122,7 +128,7 @@ def test_workers(pack, agent, monkeypatch, provider, most):
 
 
 def test_stop_skips_the_rest_and_lets_running_documents_finish(pack, agent):
-    todo = _todo(pack)
+    todo = [i for i in _todo(pack) if pk.write_stage(i) == 2]  # one stage, so three run at once
     stopped = threading.Event()
 
     def reply(doc_id, prompt):
@@ -134,14 +140,14 @@ def test_stop_skips_the_rest_and_lets_running_documents_finish(pack, agent):
         return GOOD
 
     agent.reply = reply
-    results, events = _run(pack)
+    results, events = _run(pack, docs=todo)
     status = {r["doc_id"]: r["status"] for r in results}
     assert [status[d] for d in todo[:3]] == ["written", "skipped", "written"]
     assert {status[d] for d in todo[3:]} == {"skipped"}
     assert all(r["error"] == "usage limit reached" for r in results if r["status"] == "skipped")
     assert [e["doc_id"] for e in events if e["status"] == "running"] == todo[:3]
     assert events[-1]["done"] == len(todo)
-    assert _todo(pack) == [d for d in todo if status[d] == "skipped"]
+    assert [d for d in _todo(pack) if d in todo] == [d for d in todo if status[d] == "skipped"]
 
 
 @pytest.mark.parametrize("error, shown", [
@@ -166,6 +172,7 @@ def test_one_document_fails_and_the_run_goes_on(pack, agent, error, shown):
 def test_unexpected_error_stops_without_showing_its_text(pack, monkeypatch):
     monkeypatch.setattr(llm, "complete", lambda *a, **k: {}["repository text"])
     results = llm.generate(pack, "ollama")
+    results.sort(key=lambda r: pk.write_stage(r["doc_id"]))
     assert [r["status"] for r in results] == ["failed"] + ["skipped"] * (len(results) - 1)
     assert {r["error"] for r in results} == {"KeyError"}
 
@@ -338,7 +345,7 @@ def test_own_model_flags_win_over_the_saved_writer(pack, agent, monkeypatch, cap
 def test_index_is_rebuilt_once_when_something_was_written(pack, agent, monkeypatch):
     built = []
     monkeypatch.setattr(index, "build", lambda pack, **k: built.append(pack))
-    todo = _todo(pack)
+    todo = sorted(_todo(pack), key=pk.write_stage)
 
     def stop_after_first(doc_id, prompt):
         if doc_id != todo[0]:
@@ -411,7 +418,7 @@ def test_writer_is_stored_and_kept_on_rescan(sample_repo, pack, agent):
     (sample_repo / "Makefile").write_text("changed:\n\techo\n", encoding="utf-8")
     pk.scan(sample_repo, "quick")
     manifest = pk.load_manifest(pack)
-    assert manifest["pack_format_version"] == "1.6" and manifest["writer"] == CLAUDE
+    assert manifest["pack_format_version"] == pk.PACK_FORMAT_VERSION and manifest["writer"] == CLAUDE
     assert _entry(pack, "overview")["status"] == "stale" and _entry(pack, "overview")["writer"] == CLAUDE
     assert pk.read_document(pk.doc_path(pack, "overview"))[0]["writer"] == CLAUDE
     assert _entry(pack, "usage")["writer"] == {"kind": "agent"}

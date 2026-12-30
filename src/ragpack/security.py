@@ -4,13 +4,12 @@ import hashlib
 import json
 import os
 import re
-import shutil
 import subprocess
 import tempfile
 import time
 from pathlib import Path
 
-from ragpack import __version__, ingest
+from ragpack import __version__, ingest, programs
 from ragpack.paths import assets_dir
 from ragpack.progress import Progress
 
@@ -32,12 +31,12 @@ def tool_path(name: str) -> str | None:
     for candidate in (assets_dir() / "bin" / f"{name}.exe", assets_dir() / "bin" / name):
         if candidate.is_file():
             return str(candidate)
-    return shutil.which(name)
+    return next(iter(programs.find((f"{name}.exe", name))), None)
 
 
 def _run(cmd: list[str], timeout: float, env: dict | None = None, empty_exit: tuple = (), cwd=None) -> object:
     r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                       timeout=max(timeout, 1), env={**os.environ, **(env or {})}, cwd=cwd)
+                       timeout=max(timeout, 1), env={**programs.git_env(), **(env or {})}, cwd=cwd)
     if r.returncode in empty_exit and not (r.stdout or "").strip():
         return None
     try:

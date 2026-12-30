@@ -328,7 +328,7 @@ def test_copy_everything(pack, sample_repo, dest):
     out = Path(r["path"])
     assert out == dest / "demo-ragpack" and tree(pack) == before
     files = tree(out)
-    dropped = {"repo_path.json", "eval/draft.json", "findings.json.1.2.tmp"}
+    dropped = {"repo_path.json", "eval/draft.json", "code.jsonl", "findings.json.1.2.tmp"}
     assert files.keys() == {n for n in before if n not in dropped and not n.endswith(".lock")}
     assert r["files"] == len(files) and r["bytes"] == sum(map(len, files.values()))
     assert r["not_written"] == storage.info(pack)["documents"]["pending"] and r["stale"] == 0

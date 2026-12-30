@@ -11,7 +11,7 @@ from ragpack import cli, llm, writers
 from ragpack import pack as pk
 from ragpack.paths import pack_dir_for
 
-ALL = ["overview", "architecture", "usage", "ops", "modules/src-app", "modules/tests"]
+ALL = ["overview", "concepts", "architecture", "usage", "ops", "conventions", "modules/src-app", "modules/tests"]
 
 
 def _add(repo, files):
@@ -199,7 +199,7 @@ def test_generate_docs_flag(pack, agent, capsys):
     assert cli.main([*run, "--docs", "ops, overview,ops"]) == 0
     assert [r["doc_id"] for r in _json(capsys)] == ["overview", "ops"]
     assert cli.main(run) == 0
-    assert [r["doc_id"] for r in _json(capsys)] == ["architecture", "usage", "modules/src-app"]
+    assert [r["doc_id"] for r in _json(capsys)] == ["concepts", "architecture", "usage", "conventions", "modules/src-app"]
     assert cli.main([*run, "--docs", "default"]) == 0 and _json(capsys) == []
     assert cli.main([*run, "--docs", "all"]) == 0
     assert [r["doc_id"] for r in _json(capsys)] == ["modules/tests"]
@@ -214,10 +214,10 @@ def test_scan_reports_unknown_documents(sample_repo, agent, capsys):
     s = _json(capsys)
     assert [(d["doc_id"], d["status"]) for d in s["documents"]] == [("ops", "written"), ("modules/gone", "skipped")]
     assert "no such document" in s["documents"][1]["error"]
-    assert [p["doc_id"] for p in s["pending"]] == [i for i in ALL if i != "ops"]
+    assert [p["doc_id"] for p in s["pending"]] == sorted([i for i in ALL if i != "ops"], key=pk.write_stage)
     assert cli.main(run) == 0
     s = _json(capsys)
-    assert [p["doc_id"] for p in s["pending"]] == ["modules/tests"] and len(s["documents"]) == 4
+    assert [p["doc_id"] for p in s["pending"]] == ["modules/tests"] and len(s["documents"]) == 6
 
 
 def test_plain_output_shows_the_tokens(sample_repo, agent, capsys):

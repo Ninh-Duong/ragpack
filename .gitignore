@@ -31,6 +31,7 @@ app/src-tauri/gen/
 *.pem
 *.key
 .claude/settings.local.json
+.claude/worktrees/
 
 # OS and editors
 .DS_Store

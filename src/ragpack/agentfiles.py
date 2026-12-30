@@ -10,7 +10,7 @@ from pathlib import Path
 
 from ragpack import steering, tokens
 from ragpack.pack import doc_path, load_json, load_manifest, module_doc_id, read_document
-from ragpack.redact import redact_text
+from ragpack.redact import clean, redact_text, scrub_paths
 from ragpack.security import SEVERITIES
 
 MAX_AGENTS_LINES = 200  # AGENTS.md stays under this many lines
@@ -101,21 +101,52 @@ def _skill_name(repo_name: str) -> str:
     return f"{slug[:54].rstrip('-')}-knowledge"
 
 
+def _conventions(docs: list[dict]) -> list[str]:
+    """The sections of the conventions document, without its title."""
+    body = next((d["body"] for d in docs if d["id"] == "conventions"), "")
+    return [*re.sub(r"\A\s*# .*\n+", "", body).strip().splitlines(), ""] if body else []
+
+
+def _skill_head(name: str, description: str) -> list[str]:
+    return ["---", f"name: {_skill_name(name)}", f"description: {json.dumps(description[:1024])}", "---", "",
+            f"# {name} knowledge", ""]
+
+
 def skill_md(pack: Path) -> str:
     """Agent Skills format: the .ai-context folder is the skill, its documents are the references."""
-    name = load_manifest(pack)["repo"]["name"]
+    name, docs = load_manifest(pack)["repo"]["name"], _docs(pack)
     description = (f"Knowledge pack for the {name} repository: what it does, architecture, usage, operations, "
-                   f"modules and security findings, with source citations. Use when answering questions about, "
-                   f"working on or changing code in {name}.")[:1024]
-    refs = [f"- [{d['title']}](docs/{d['id']}.md): {d['tokens']} tokens" for d in _docs(pack)]
-    lines = ["---", f"name: {_skill_name(name)}", f"description: {json.dumps(description)}", "---", "",
-             f"# {name} knowledge", "", "## How to use", "",
+                   f"conventions, modules and security findings, with source citations. Use when answering questions about, "
+                   f"working on or changing code in {name}.")
+    refs = [f"- [{d['title']}](docs/{d['id']}.md): {d['tokens']} tokens" for d in docs]
+    lines = [*_skill_head(name, description), "## How to use", "",
              "1. Read `AGENTS.md` for the summary, the document map and the modules.",
              "2. Open only the references you need; token counts tell you what each costs.",
              "3. Check cited source lines (`[path:start-end]`) before changing code; *(inferred)* means unverified.",
-             "", "## References", "", *(refs or ["- No documents written yet."]),
+             "", *_conventions(docs), "## References", "", *(refs or ["- No documents written yet."]),
              "- [The written documents in one file](llms-full.txt)", "- [Security findings (SARIF)](findings.sarif)"]
     return "\n".join(lines) + "\n"
+
+
+def write_skill(pack: Path, out: Path) -> Path:
+    """Write a SKILL.md that needs no other file: summary, commands, conventions and what to avoid. An existing SKILL.md
+    is only replaced when it is this skill."""
+    manifest, docs, repo = load_manifest(pack), _docs(pack), (load_json(pack, "repo_path.json") or {}).get("path")
+    conventions = _conventions(docs)
+    if not conventions:
+        raise ValueError("the document 'conventions' is not written yet; write it with 'ragpack generate' first")
+    name, target = manifest["repo"]["name"], Path(out) / "SKILL.md"
+    if target.is_file() and f"\nname: {_skill_name(name)}\n" not in target.read_text(encoding="utf-8", errors="replace"):
+        raise ValueError("the folder already holds another SKILL.md; choose another folder")
+    overview = next((d["body"] for d in docs if d["id"] == "overview"), "")
+    lines = _skill_head(name, f"Commands, conventions and what to avoid in the {name} repository. "
+                              f"Use when working on or changing code in {name}.")
+    lines += [_first_paragraph(overview), ""] if overview else []
+    lines += [f"Sources are given as `[path:start-end]` at revision `{manifest['revision']['commit']}`; check them before "
+              "changing code. *(inferred)* means unverified.", "", *conventions]
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(clean(scrub_paths("\n".join(lines), repo)), encoding="utf-8")
+    return target
 
 
 def rule_files(pack: Path) -> dict[str, str]:

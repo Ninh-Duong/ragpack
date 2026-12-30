@@ -47,11 +47,14 @@ flowchart TD
 | `security.py` | runs scanners, normalizes findings, renders `security.md` |
 | `codemap.py` | languages, roles, symbols and imports (one parse), modules, annotated folder tree |
 | `graph.py` | import names, resolution to files, PageRank, module dependency diagram |
+| `sql.py` | objects and references of SQL files |
+| `search.py` | code chunks, search over several queries, who uses what |
 | `impact.py` | git changes → modules, documents, importers |
 | `pack.py` | pack format, citation check, `write_doc`, scan pipeline, `read_file` |
 | `freshness.py` | range anchors, re-anchoring on rescan, `ragpack check` report ([freshness.md](freshness.md)) |
 | `validate.py` | Mermaid checks and claim-support warnings for `write_doc` |
 | `index.py` | chunks, embeddings, hybrid search, `llms.txt` |
+| `concepts.py` | checks the concepts a model named, draws their diagram, finds related documents ([concepts.md](concepts.md)) |
 | `evaluate.py` | `eval_check`, `eval_record` |
 | `bench.py` | offline benchmark over `bench/` samples: Recall@k, MRR, SC-004-style score, Existence Ratio (development only) |
 | `storage.py` | where packs are, their size, copies and deletion |
@@ -62,10 +65,15 @@ flowchart TD
 | `tokens.py` | token counts (bundled tokenizer or estimate) and `max_tokens` budgets |
 | `llm.py` | write runs: context, retries, events, own model (Claude SDK, Ollama HTTP) |
 | `progress.py` | turns finished work into a percentage and progress events |
+| `programs.py` | finds other programs and runs Git, safe for repositories you do not trust ([security.md](security.md)) |
 | `writers.py` | who can write; runs Claude Code without tools in a process tree that ends with ragpack |
 | `usage.py` | models and remaining usage of an agent, without a model request |
 | `health.py` | check of the agents at the app start, with a cleaned log |
-| `cli.py`, `mcp_server.py` | the two entry points |
+| `agents.py` | the sources of models for the chat: Claude Code, Antigravity, Codex, Claude API, Ollama |
+| `chat_tools.py` | the read-only tools of the chat and the ledger of what they returned |
+| `chat.py` | one question: prompt, check, correction; history and evaluation |
+| `people.py`, `reviews.py` | who knows what from Git; handover and review skill; comments of GitHub and Bitbucket |
+| `cli.py`, `cli_chat.py`, `mcp_server.py` | the entry points |
 
 ## Principles in code
 

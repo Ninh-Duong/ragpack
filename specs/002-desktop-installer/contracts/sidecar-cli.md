@@ -21,7 +21,7 @@ The app runs the bundled `ragpack` executable and parses JSON from stdout. These
 | `ragpack settings set-key --json` (key on stdin) | `{"api_key_set": true, "last4": "abcd"}` |
 | `ragpack settings remove-key --json` | `{"api_key_set": false}` |
 | `ragpack show <pack> --json` | manifest, documents (text), tree, findings, eval report |
-| `ragpack open-citation <pack> <path:line>` | opens the file at that line in the system default editor |
+| `ragpack open-citation <pack> <path:line>` | opens the file at that line in VS Code, else its folder (feature 016) |
 
 `<client>` is `claude-code`, `claude-desktop`, `codex` or `antigravity`.
 

@@ -9,10 +9,11 @@ import { Model, mountUsage } from "./usage";
 
 export interface Writer { id: string; name: string; state: string; hint?: string }
 /** What a run is started with. An omitted value means the saved default. */
-export interface Selection { writer: Writer; profile?: string; model?: string; effort?: string; docs?: string[] }
+export interface Selection { writer: Writer; profile?: string; model?: string; effort?: string; light?: string; docs?: string[] }
 interface WriterSettings { writer?: string; provider?: string; model?: string; ollama_url?: string }
-interface Profile { path: string; name: string; signed_in: boolean | null }
-export interface AgentValues { profile: string; model: string; effort: string }
+export interface Profile { path: string; name: string; signed_in: boolean | null }
+/** `light` is the model for module pages; "" means the same model. */
+export interface AgentValues { profile: string; model: string; effort: string; light?: string }
 export interface Agent { id: string; name: string; provider: string; single_account: boolean; profiles: Profile[]; defaults: AgentValues }
 export interface Choice { writers: Writer[]; settings: WriterSettings; agents: Agent[]; error?: string }
 
@@ -94,11 +95,12 @@ function profileOptions(agent: Agent, chosen: string): string {
 
 const isDefault = (m: Model) => !m.id || m.id === "default";
 
-function modelOptions(models: Model[], chosen: string): string {
+function modelOptions(agent: Agent, models: Model[], chosen: string, none = "Default"): string {
   const listed = models.filter((m) => !isDefault(m));
-  const all = listed.length ? listed.map((m) => ({ id: m.id, name: m.name || m.id })) : FALLBACK_MODELS.map((id) => ({ id, name: id }));
+  const names = agent.id === "claude-code" ? FALLBACK_MODELS : [];
+  const all = listed.length ? listed.map((m) => ({ id: m.id, name: m.name || m.id })) : names.map((id) => ({ id, name: id }));
   if (chosen && !all.some((m) => m.id === chosen)) all.push({ id: chosen, name: chosen });
-  return option("", "Default") + all.map((m) => option(m.id, m.name)).join("") + option(OTHER, "Other...", "");
+  return option("", none) + all.map((m) => option(m.id, m.name)).join("") + option(OTHER, "Other...", "");
 }
 
 /** The efforts of a model; undefined when the agent did not list the model. */
@@ -107,13 +109,16 @@ function effortsOf(models: Model[], chosen: string): string[] | undefined {
   return model && EFFORTS.filter((e) => model.efforts.includes(e));
 }
 
+/** The efforts to choose from. Only Claude Code takes an effort for a model that it did not list. */
+const offeredEfforts = (s: FieldsState, chosen: string) => effortsOf(s.models, chosen) ?? (s.agent.id === "claude-code" ? EFFORTS : []);
+
 const modelProblem = (name: string) => !name ? "Type a model name" : MODEL.test(name) ? "" : "This is not a model name";
 
 /** The wanted effort, or the nearest lower one of the model, or its lowest. */
 const fitEffort = (wanted: string, efforts: string[]) =>
   EFFORTS.slice(0, EFFORTS.indexOf(wanted) + 1).reverse().find((e) => efforts.includes(e)) ?? efforts[0];
 
-function fieldsHtml(id: string, single: boolean): string {
+function fieldsHtml(id: string, single: boolean, light: boolean): string {
   const field = (key: string, label: string, typed: string) => `<div class="field"><label for="${id}-${key}">${label}</label>
     <select id="${id}-${key}" data-select="${key}" aria-describedby="${id}-${key}-note"></select>
     ${typed ? `<div class="row" data-other="${key}" hidden><input type="text" class="mono" data-typed="${key}" aria-label="${typed}"
@@ -121,26 +126,28 @@ function fieldsHtml(id: string, single: boolean): string {
     <span class="help" id="${id}-${key}-note" data-note="${key}"></span></div>`;
   const account = single ? `<div class="field"><strong>Account profile</strong><span class="single-account">Current account</span></div>`
     : field("profile", "Account profile", "Folder of the account profile");
-  return `<div class="agent-fields">${account}${field("model", "Model", "Model name")}${field("effort", "Effort", "")}</div>`;
+  return `<div class="agent-fields">${account}${field("model", "Model", "Model name")}${field("effort", "Effort", "")}${
+    light ? field("light", "Model for module pages", "Model name for module pages") : ""}</div>`;
 }
 
 export interface AgentFields {
   /** `effort` is missing when the model does not use one. */
-  value: () => { profile: string; model: string; effort?: string };
+  value: () => { profile: string; model: string; effort?: string; light?: string };
   problem: () => string;
   setModels: (models: Model[]) => void;
   /** Shows a refusal of the chosen profile folder at its field; false when `message` is about something else. */
   refused: (message: string) => boolean;
 }
 
-interface FieldsState { refusal: string; agent: Agent; picks: Partial<AgentValues>; typing: { profile: boolean; model: boolean }; models: Model[] }
+interface FieldsState { refusal: string; agent: Agent; picks: Partial<AgentValues>; light: boolean;
+  typing: { profile: boolean; model: boolean; light: boolean }; models: Model[] }
 
 const valuesOf = (s: FieldsState): AgentValues => ({ ...s.agent.defaults, ...s.picks });
 
 function fieldsValue(s: FieldsState): ReturnType<AgentFields["value"]> {
   const v = valuesOf(s);
-  const efforts = effortsOf(s.models, v.model) ?? EFFORTS;
-  return { ...v, effort: efforts.length ? fitEffort(v.effort, efforts) : undefined };
+  const efforts = offeredEfforts(s, v.model);
+  return { ...v, effort: efforts.length ? fitEffort(v.effort, efforts) : undefined, light: s.light ? v.light ?? "" : undefined };
 }
 
 function drawFields(host: HTMLElement, s: FieldsState): void {
@@ -157,15 +164,18 @@ function drawFields(host: HTMLElement, s: FieldsState): void {
     if (el) el.innerHTML = html;
   };
   fill("profile", profileOptions(s.agent, s.typing.profile ? "" : v.profile), s.typing.profile ? OTHER : v.profile);
-  fill("model", modelOptions(s.models, s.typing.model ? "" : v.model), s.typing.model ? OTHER : v.model);
-  const efforts = effortsOf(s.models, v.model) ?? EFFORTS;
-  fill("effort", efforts.length ? efforts.map((e) => option(e, e)).join("") : option("", "Not used by this model"), effort ?? "");
+  fill("model", modelOptions(s.agent, s.models, s.typing.model ? "" : v.model), s.typing.model ? OTHER : v.model);
+  const light = v.light ?? "";
+  fill("light", modelOptions(s.agent, s.models, s.typing.light ? "" : light, "Same as Model"), s.typing.light ? OTHER : light);
+  const efforts = offeredEfforts(s, v.model);
+  fill("effort", efforts.length ? efforts.map((e) => option(e, e)).join("") : option("", effortsOf(s.models, v.model) ? "Not used by this model" : "Default"), effort ?? "");
   host.querySelector<HTMLSelectElement>("[data-select=effort]")!.disabled = !efforts.length;
-  for (const key of ["profile", "model"] as const) host.querySelector(`[data-other=${key}]`)?.toggleAttribute("hidden", !s.typing[key]);
+  for (const key of ["profile", "model", "light"] as const) host.querySelector(`[data-other=${key}]`)?.toggleAttribute("hidden", !s.typing[key]);
   const signedOut = s.agent.profiles.find((p) => p.path === v.profile)?.signed_in === false;
   note("profile", s.refusal ? errorBox(s.refusal) : s.typing.profile && !v.profile ? "Type the path of the profile folder or browse to it." : signedOut
     ? `<span class="usage-warning">${icon("alert")}Not signed in.</span> Choose another profile, or sign in to this one first.` : "");
   note("model", s.typing.model ? esc(modelProblem(v.model)) : "");
+  note("light", s.typing.light ? esc(modelProblem(light)) : "A light model for these pages uses less of your plan.");
   note("effort", effort && effort !== v.effort ? esc(`This model has no effort "${v.effort}", so "${effort}" is used.`) : "");
 }
 
@@ -183,7 +193,7 @@ function listenToFields(box: HTMLElement, state: FieldsState, changed: (settled:
     changed(true);
   });
   box.addEventListener("input", (e) => {  // at once: Start must not stay disabled until the field is left
-    const key = (e.target as HTMLElement).dataset.typed as "profile" | "model" | undefined;
+    const key = (e.target as HTMLElement).dataset.typed as "profile" | "model" | "light" | undefined;
     if (!key) return;
     picks[key] = typed(key).value.trim();
     changed(false);
@@ -196,12 +206,13 @@ function listenToFields(box: HTMLElement, state: FieldsState, changed: (settled:
   });
 }
 
-/** Three fields filled from `picks`, else from the saved defaults. What the user changes is written to `picks`.
-    `settled` is false while a name is still being typed. */
-export function mountAgentFields(host: HTMLElement, agent: Agent, picks: Partial<AgentValues>, onChange: (settled: boolean) => void): AgentFields {
-  host.innerHTML = fieldsHtml(`agent-${++mounted}`, agent.single_account);
+/** The fields, filled from `picks`, else from the saved defaults. What the user changes is written to `picks`.
+    `settled` is false while a name is still being typed. `light` adds the model for module pages. */
+export function mountAgentFields(host: HTMLElement, agent: Agent, picks: Partial<AgentValues>, onChange: (settled: boolean) => void,
+  light = false): AgentFields {
+  host.innerHTML = fieldsHtml(`agent-${++mounted}`, agent.single_account, light);
   const box = host.firstElementChild as HTMLElement;
-  const state: FieldsState = { refusal: "", agent, picks, typing: { profile: false, model: false }, models: [] };
+  const state: FieldsState = { refusal: "", agent, picks, light, typing: { profile: false, model: false, light: false }, models: [] };
   const changed = (settled: boolean) => {
     if (settled) state.refusal = "";
     drawFields(box, state);
@@ -213,7 +224,8 @@ export function mountAgentFields(host: HTMLElement, agent: Agent, picks: Partial
     value: () => fieldsValue(state),
     problem: () => {
       const v = valuesOf(state);
-      return state.typing.profile && !v.profile ? "Choose the profile folder" : state.typing.model ? modelProblem(v.model) : "";
+      return state.typing.profile && !v.profile ? "Choose the profile folder" : (state.typing.model && modelProblem(v.model))
+        || (state.typing.light && modelProblem(v.light ?? "")) || "";
     },
     setModels: (models) => {
       state.models = models;
@@ -255,13 +267,13 @@ function writerCard(id: string, w: Writer, c: Choice, checked: boolean): string 
 }
 
 /** The fields and the usage of the selected agent. */
-function mountAgent(host: HTMLElement, agent: Agent, picks: Picks, onChange: () => void): AgentFields {
+function mountAgent(host: HTMLElement, agent: Agent, picks: Picks, onChange: () => void, light: boolean): AgentFields {
   host.innerHTML = `<div></div><div></div>`;
   let shown: string | undefined;
   const fields = mountAgentFields(host.children[0] as HTMLElement, agent, (picks.agents[agent.id] ??= {}), (settled) => {
     if (settled) showUsage();
     onChange();
-  });
+  }, light);
   const usage = mountUsage(host.children[1] as HTMLElement, agent.id, (u) => fields.setModels(u.models));
   const showUsage = () => {
     const { profile } = fields.value();
@@ -300,7 +312,7 @@ function pickerValue(s: PickerState): Omit<Picker, "focus"> {
     value: () => (problem() ? undefined : { writer: s.writer!, ...s.fields?.value() }),
     summary: () => {
       const v = s.fields?.value();
-      return !s.writer ? "" : [s.writer.name, ...(v ? [v.model || "default model", v.effort ?? ""] : [])].filter(Boolean).join(", ");
+      return !s.writer ? "" : [s.writer.name, ...(v ? [v.model || "default model", v.effort ?? "", v.light && `${v.light} for modules`] : [])].filter(Boolean).join(", ");
     },
   };
 }
@@ -313,12 +325,13 @@ function noteOf(s: PickerState, picks: Picks): string {
 }
 
 /** Radio cards for the writers, then the fields of the selected agent. `scanOnly` adds "Scan only".
-    `key` names the form whose picks are remembered. */
-export function mountPicker(host: HTMLElement, key: string, scanOnly: boolean, choice: Promise<Choice>, onChange: () => void): Picker {
+    `key` names the form whose picks are remembered. `study` asks who studies a person, so there are no module pages. */
+export function mountPicker(host: HTMLElement, key: string, scanOnly: boolean, choice: Promise<Choice>, onChange: () => void,
+  study = false): Picker {
   const id = `writer-${++mounted}`;
   const picks = picksOf(key);
   const state: PickerState = {};
-  host.innerHTML = `<fieldset><legend>Who writes the documents?</legend>
+  host.innerHTML = `<fieldset><legend>${study ? "Who writes the handover?" : "Who writes the documents?"}</legend>
     <div class="radio-cards" data-cards><p class="muted">Checking which writers are ready...</p></div>
     <div class="row picker-foot"><span class="muted" data-note></span><span class="spacer"></span>
       <button type="button" data-check>Check again</button></div><div data-agent></div></fieldset>`;
@@ -330,7 +343,7 @@ export function mountPicker(host: HTMLElement, key: string, scanOnly: boolean, c
     state.fields = undefined;
     $("[data-agent]").innerHTML = "";
     const agent = state.loaded!.agents.find((a) => a.id === writer?.id);
-    if (agent) state.fields = mountAgent($("[data-agent]"), agent, picks, onChange);
+    if (agent) state.fields = mountAgent($("[data-agent]"), agent, picks, onChange, !study);
     $("[data-note]").textContent = noteOf(state, picks);
     onChange();
   };

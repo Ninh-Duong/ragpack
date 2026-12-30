@@ -4,6 +4,8 @@ import posixpath
 import re
 from collections import defaultdict
 
+from ragpack import sql
+
 PY_FROM = re.compile(r"from\s+(\.*)([\w.]*)\s+import\s+(.+)", re.S)
 QUOTED = re.compile(r"""["'`]([^"'`\n]+)["'`]""")
 JS_LANGS = {"javascript", "typescript", "tsx", "jsx"}
@@ -88,15 +90,28 @@ def _targets(entry: dict, name: str, paths: set[str], go_dirs: dict) -> list[str
 
 
 def resolve(entries: list[dict]) -> None:
-    """Set `imports` (sorted repository paths) on every entry from its `import_names`; unresolved names are ignored."""
+    """Set `imports` (sorted repository paths) on every entry from its `import_names`; unresolved names are ignored.
+    `inferred_imports` are those among them that were a guess between equal names (SQL)."""
     paths = {e["path"] for e in entries}
     go_dirs: dict[str, list[str]] = defaultdict(list)
     for p in sorted(paths):
         if p.endswith(".go") and not p.endswith("_test.go"):
             go_dirs[posixpath.dirname(p)].append(p)
+    defined = sql.index(entries)
     for e in entries:
+        e.pop("inferred_imports", None)  # an entry reused from the last scan
+        if e.get("language") == "sql":
+            _resolve_sql(e, defined)
+            continue
         found = {t for n in e.get("import_names", []) for t in _targets(e, n, paths, go_dirs)}
         e["imports"] = sorted(found - {e["path"]})
+
+
+def _resolve_sql(entry: dict, defined: dict) -> None:
+    found = [t for n in entry.get("import_names", []) if (t := sql.target(n, entry["path"], defined))]
+    entry["imports"] = sorted({path for path, _ in found})
+    if guessed := sorted({path for path, _ in found} - {path for path, certain in found if certain}):
+        entry["inferred_imports"] = guessed
 
 
 # ---------- ranking ----------

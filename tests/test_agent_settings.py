@@ -2,13 +2,14 @@
 
 import json
 import sys
+import types
 from pathlib import Path
 
 import pytest
 
 from ragpack import settings, writers
 
-DEFAULT = {"profile": "", "model": "", "effort": "low"}
+DEFAULT = {"profile": "", "model": "", "effort": "low", "light": ""}
 
 
 @pytest.fixture
@@ -42,7 +43,7 @@ def test_values_are_saved_one_by_one(tmp_path):
     settings.set_agent("claude-code", model="opus[1m]")
     settings.set_agent("claude-code", profile=str(tmp_path), effort="max")
     settings.set_value("writer", "claude-code")
-    saved = {"profile": str(tmp_path.resolve()), "model": "opus[1m]", "effort": "max"}
+    saved = {"profile": str(tmp_path.resolve()), "model": "opus[1m]", "effort": "max", "light": ""}
     assert settings.agent("claude-code") == saved
     assert settings.set_agent("claude-code", profile="", model="") == {**DEFAULT, "effort": "max"}
 
@@ -59,6 +60,7 @@ def test_damaged_values_become_defaults(agents, expected):
 
 @pytest.mark.parametrize("change", [
     {"model": "--dangerously-skip-permissions"}, {"model": "a b"}, {"model": "a&b"}, {"model": "x" * 201}, {"model": "opus\n"},
+    {"light": "--x"},
     {"effort": "ultracode"}, {"effort": ""}, {"profile": "relative"}, {"profile": "\0"},
 ])
 def test_invalid_values_are_refused(change):
@@ -138,3 +140,50 @@ def test_sign_in_state_that_cannot_be_known(home, monkeypatch):
     assert [p["signed_in"] for p in writers.profiles("claude-code")] == [None, False]
     monkeypatch.setattr(sys, "platform", "darwin")
     assert [p["signed_in"] for p in writers.profiles("claude-code")] == [None, None]
+
+
+def test_light_model(tmp_path):
+    assert settings.set_agent("claude-code", model="opus", light="haiku")["light"] == "haiku"
+    assert writers.choice("claude-code") == writers.Choice("", "opus", "low", "haiku")
+    assert writers.choice("claude-code", light="").light == "" and settings.agent("claude-code")["light"] == "haiku"
+
+
+@pytest.fixture
+def store(monkeypatch) -> dict:
+    """The credential store of the system."""
+    class PasswordDeleteError(Exception):
+        pass
+
+    def delete(service, user):
+        if kept.pop((service, user), None) is None:
+            raise PasswordDeleteError
+
+    kept = {}
+    monkeypatch.setitem(sys.modules, "keyring", types.SimpleNamespace(
+        errors=types.SimpleNamespace(PasswordDeleteError=PasswordDeleteError), delete_password=delete,
+        set_password=lambda service, user, secret: kept.update({(service, user): secret}),
+        get_password=lambda service, user: kept.get((service, user))))
+    return kept
+
+
+def test_tokens_of_review_hosts(store):
+    _save(json.dumps({"provider": "ollama"}))  # a file of an earlier version
+    assert settings.token("github") is None and settings.remove_token("github") == {"set": False}
+    assert settings.set_token("github", " secret-1 ") == {"set": True}
+    settings.set_token("bitbucket", "secret-2")
+    settings.set_key("secret-3")
+    assert (settings.token("github"), settings.token("bitbucket"), settings.api_key()) == ("secret-1", "secret-2", "secret-3")
+    assert "secret" not in settings._file().read_text(encoding="utf-8")
+    assert settings.load()["github_token_set"] and settings.load()["provider"] == "ollama"
+    settings.remove_token("github")
+    assert settings.token("github") is None and settings.token("bitbucket") == "secret-2" and len(store) == 2
+
+
+def test_invalid_tokens(store):
+    with pytest.raises(ValueError, match="empty token"):
+        settings.set_token("github", " ")
+    for call in (settings.token, settings.remove_token, lambda host: settings.set_token(host, "x")):
+        with pytest.raises(ValueError, match="unknown host"):
+            call("anthropic")
+    with pytest.raises(ValueError, match="unknown setting"):
+        settings.set_value("github_token_set", "x")

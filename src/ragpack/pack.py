@@ -12,23 +12,28 @@ from pathlib import Path
 from ragpack import __version__, codemap, ingest, jsonio, profiles, security
 from ragpack.paths import pack_dir_for, path_hash
 from ragpack.progress import Progress
-from ragpack.redact import lines_of, redact_text, scrub_paths
+from ragpack.redact import clean, lines_of, mask_personal, redact_text, scrub_paths
 
-PACK_FORMAT_VERSION = "1.6"  # raise it when the rules in redact.py change: a full scan applies them everywhere
+PACK_FORMAT_VERSION = "1.7"  # raise it when the rules in redact.py change: a full scan applies them everywhere
 SCAN_DOCS = ("tree", "security")  # written by the scan, not by an agent
-MODEL_DOCS = ["overview", "architecture", "usage", "ops"]
+MODEL_DOCS = ["overview", "concepts", "architecture", "usage", "ops", "conventions"]  # in reading order
 BRIEFS = {
     "overview": "What the repository does, who it is for, its main features and tech stack. "
-                "Cite the README and entry points.",
+                "Build on the module documents that are written. Cite the README and entry points.",
     "architecture": "Components, how they interact, data flow and entry points. "
-                    "Include at least one Mermaid diagram. Use get_codemap.",
+                    "Build on the module documents that are written. Include at least one Mermaid diagram. "
+                    "Use get_codemap.",
     "usage": "How to use it: commands, public APIs, configuration options, examples. Cite the source.",
     "ops": "Install, configure (environment variables, config files), run, test, build and deploy. "
            "Cite build files, scripts and CI configuration.",
+    "conventions": "What someone has to know before changing the code, in three sections: \"## Commands\" (build, test, "
+                   "lint, as they are typed), \"## Conventions\" (rules the code and its settings follow) and "
+                   "\"## Avoid\" (what breaks things or is not allowed here, and why). Short list items, each cited.",
     "module": "Purpose of module {name}, its main files and symbols, how other modules use it. "
               "Include a Mermaid diagram. Files: {files}",
 }
-CITATION = re.compile(r"\[([^\[\]\s:]+)(?::(\d+)(?:-(\d+))?)?\](?!\()")
+# A path with spaces counts only when it ends like a file: brackets around words are prose.
+CITATION = re.compile(r"\[([^\[\]\s:]+|[^\[\]\s:][^\[\]\n:]*\.[A-Za-z]\w*)(?::(\d+)(?:-(\d+))?)?\](?!\()")
 FILE_EXTENSION = re.compile(r"\.[A-Za-z][A-Za-z0-9]*$")
 MERMAID = re.compile(r"^[ \t]*```[ \t]*mermaid[ \t\r]*$.*?(?:^[ \t]*```|\Z)", re.I | re.M | re.S)
 INFERRED = "*(inferred)*"
@@ -85,6 +90,11 @@ def read_document(path: Path) -> tuple[dict, str]:
     return json.loads(front), body
 
 
+def write_stage(doc_id: str) -> int:
+    """Documents are written bottom-up: concepts, then modules, then the ones that sum them up."""
+    return 0 if doc_id == "concepts" else 1 if doc_id.startswith("modules/") else 2
+
+
 def module_doc_id(name: str) -> str:
     return "modules/" + (re.sub(r"[^\w.-]+", "-", name).strip("-") or "root")
 
@@ -102,7 +112,7 @@ def check_citations(body: str, line_counts: dict[str, int]) -> tuple[str, list[s
     for m in CITATION.finditer(without_diagrams(body)):
         path, start, end = m.group(1), m.group(2), m.group(3) or m.group(2)
         if path not in line_counts:
-            if "/" in path or FILE_EXTENSION.search(path):  # skip version-like text such as [3.11]
+            if (start or " " not in path) and ("/" in path or FILE_EXTENSION.search(path)):  # not [3.11]
                 errors.append(f"{m.group(0)}: file not in the scanned repository")
             continue
         if start and not (1 <= int(start) <= int(end) <= line_counts[path]):
@@ -153,7 +163,7 @@ def label_inferred(body: str, line_counts: dict[str, int]) -> tuple[str, int]:
             row, n = _label_row(line, line_counts) if in_table else (line, 0)  # first row is the header
             out.append(row)
             count += n
-        elif in_fence or not s or s.startswith("#"):
+        elif in_fence or not s or s.startswith("#") or re.fullmatch(r"-{3,}|\*{3,}|_{3,}", s):  # a rule says nothing
             flush()
             out.append(line)
         elif re.match(r"^\s*([-*+]|\d+\.)\s", line):
@@ -176,12 +186,20 @@ def line_counts(pack: Path) -> dict[str, int]:
 
 
 def write_doc(pack: Path, doc_id: str, title: str, body: str, writer: dict | None = None) -> dict:
-    """Save a pending document after citation and Mermaid checks; store range anchors; warn on weak support."""
+    """Save a pending document after citation and Mermaid checks; store range anchors; warn on weak support.
+    The body of `concepts` is JSON (see its brief) and becomes Markdown here."""
     from ragpack import freshness, validate
     repo = (load_json(pack, "repo_path.json") or {}).get("path")
+    if doc_id == "concepts":
+        from ragpack import concepts
+        try:
+            body = concepts.render(concepts.build(body, load_json(pack, "codemap.json")))
+        except ValueError as e:
+            return {"ok": False, "citation_errors": [clean(scrub_paths(str(e), repo))], "inferred_items": 0}
     # Agents may paste absolute paths or secrets; neither may reach the pack.
     (body, hits), (title, title_hits) = (redact_text(scrub_paths(t, repo)) for t in (body, title))
     redacted = len(hits) + len(title_hits)
+    body, title = mask_personal(body), mask_personal(title)
     with jsonio.locked(pack / "manifest.json"):  # no concurrent write_doc loses its manifest entry
         manifest = load_manifest(pack)
         entry = next((d for d in manifest["documents"] if d["id"] == doc_id), None)
@@ -247,7 +265,7 @@ class _FilePass:
 
     def __call__(self, path: str, data: bytes) -> None:
         digest = hashlib.sha256(data).hexdigest()
-        text = data.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")  # as read_text
+        text = ingest.decode(data)
         self.hashes[path] = digest
         if path in self.watch and self.previous.get(path) != digest:
             self.texts[path] = text
@@ -309,7 +327,7 @@ def _documents(cmap: dict, prof: dict, old: dict | None, changed: set[str], extr
     modules = [m for m in cmap["modules"] if m["name"] != "(root)"][:limit]
     wanted = MODEL_DOCS + [module_doc_id(m["name"]) for m in modules] + list(extra)  # extra: ragpack.toml pages
     old_docs = {d["id"]: d for d in (old or {}).get("documents", [])}
-    stale_modules = {module_doc_id(codemap.module_of(f)) for f in changed}
+    stale_modules = {module_doc_id(codemap.module_of(f, codemap.module_names(cmap))) for f in changed}
     docs = [{"id": "tree", "status": "written", "citations": []},
             {"id": "security", "status": "written", "citations": []}]
     for doc_id in wanted:
@@ -322,11 +340,15 @@ def _documents(cmap: dict, prof: dict, old: dict | None, changed: set[str], extr
 
 
 def brief(doc_id: str, cmap: dict) -> str:
+    if doc_id == "concepts":
+        from ragpack import concepts
+        return concepts.brief(cmap)
     if not doc_id.startswith("modules/"):
         return BRIEFS[doc_id]
     mod = next((m for m in cmap["modules"] if module_doc_id(m["name"]) == doc_id), None)
     name = mod["name"] if mod else doc_id[8:]
-    files = [f["path"] for f in cmap["files"] if codemap.module_of(f["path"]) == name][:30]
+    names = codemap.module_names(cmap)
+    files = [f["path"] for f in cmap["files"] if codemap.module_of(f["path"], names) == name][:30]
     return BRIEFS["module"].format(name=name, files=", ".join(files))
 
 
@@ -518,6 +540,7 @@ def summary(pack: Path) -> dict:
     findings = load_json(pack, "findings.json", [])
     cmap = load_json(pack, "codemap.json", {"modules": [], "files": []})
     todo = [d["id"] for d in manifest["documents"] if d["status"] in ("pending", "stale")]
+    todo.sort(key=write_stage)
     from ragpack import steering
     return {
         "pack": str(pack), "revision": manifest["revision"], "profile": manifest["profile"],
@@ -536,9 +559,9 @@ def read_file(pack: Path, path: str, start: int = 1, end: int | None = None) -> 
     if path not in manifest["files"]:
         raise ValueError(f"{path} is not a scanned file of this pack")
     repo = repo_root(pack)
-    text = (repo / path).read_text(encoding="utf-8", errors="replace")
+    text = ingest.decode((repo / path).read_bytes())
     redacted, _ = redact_text(text, set(manifest["redactions"].get(path, [])))
-    lines = [line.rstrip("\r\n") for line in lines_of(redacted)]  # "\n" only: scanner line numbers
+    lines = [line.rstrip("\r\n") for line in lines_of(mask_personal(redacted))]  # "\n" only: scanner line numbers
     end = min(end or len(lines), start + MAX_READ_LINES - 1, len(lines))
     return "\n".join(f"{i}: {lines[i - 1]}" for i in range(max(start, 1), end + 1))
 

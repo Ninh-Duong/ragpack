@@ -1,52 +1,16 @@
-import { Marked } from "marked";
 import { Finding, mountFindings } from "../findings";
+import { renderMarkdown, renderMermaid } from "../markdown";
+import { mountPeople } from "../people";
 import { run } from "../sidecar";
 import { mountLocation } from "../storage";
 import { errorBox, esc, statusBadge } from "../ui";
 import { mountWrite, WriteForm } from "../write-form";
 import { activeRun, mountRun, watchRun } from "../writing";
 
-interface Show { manifest: any; documents: Record<string, { status: string; meta?: any; body?: string }>; findings: Finding[]; eval: any }
+interface Related { doc_id: string; title: string; why: string }
+interface Show { manifest: any; documents: Record<string, { status: string; meta?: any; body?: string; related?: Related[] }>; findings: Finding[]; eval: any }
 /** What the screen shows; `data` is replaced while documents are being written. */
 interface View { pack: string; data: Show; doc?: string; write?: WriteForm; show?: (id: string, quiet?: boolean) => Promise<void> }
-
-const CITE = /\[([^\[\]\s:]+)(?::(\d+)(?:-(\d+))?)?\](?!\()/;
-const CITE_HERE = new RegExp(`^${CITE.source}`);
-
-function renderMarkdown(body: string, files: Record<string, string>): string {
-  const markdown = new Marked({
-    renderer: { html: ({ text, block }) => block ? `<p>${esc(text)}</p>` : esc(text) },  // raw HTML is shown, never used
-    extensions: [{
-      name: "cite", level: "inline",
-      start: (src) => src.match(CITE)?.index,
-      tokenizer(src) {
-        const m = CITE_HERE.exec(src);
-        return m && typeof files[m[1]] === "string" ? { type: "cite", raw: m[0], target: `${m[1]}:${m[2] ?? 1}` } : undefined;
-      },
-      renderer: (t) => `<a href="#" class="cite" data-cite="${esc(t.target)}">${esc(t.raw)}</a>`,
-    }],
-  });
-  const html = markdown.parse(body, { async: false }) as string;
-  return html.replace(/<(p|li)>\*?\(inferred\)\*?|<(p|li)><em>\(inferred\)<\/em>/g,
-    (_m, a, b) => `<${a ?? b} class="inferred"><span class="inferred-label">Inferred</span> `);
-}
-
-async function renderMermaid(container: HTMLElement): Promise<void> {
-  const blocks = container.querySelectorAll<HTMLElement>("code.language-mermaid");
-  if (!blocks.length) return;
-  const { default: mermaid } = await import("mermaid");
-  const dark = getComputedStyle(document.documentElement).colorScheme !== "light";
-  mermaid.initialize({ startOnLoad: false, theme: dark ? "dark" : "default", securityLevel: "strict" });
-  for (const [i, code] of blocks.entries()) {
-    const pre = code.parentElement!;
-    try {
-      const { svg } = await mermaid.render(`mmd-${Date.now()}-${i}`, code.textContent ?? "");
-      pre.outerHTML = `<figure role="img" aria-label="Diagram">${svg}</figure>`;
-    } catch (e) {
-      pre.insertAdjacentHTML("afterend", `<p class="muted">Diagram could not be rendered: ${esc((e as Error).message)}</p>`);
-    }
-  }
-}
 
 /** The status in the pack, or what the run is doing with the document right now. */
 function docStatus(v: View, id: string): string {
@@ -68,8 +32,9 @@ function missingDoc(v: View, id: string): string {
 const docBadge = (status: string) => statusBadge(status, status === "written");
 
 const NAMES: Record<string, string> = { overview: "Overview", architecture: "Architecture", usage: "Usage", ops: "Operations",
+  concepts: "Concepts", conventions: "Conventions",
   security: "Security", tree: "Folder tree" };
-const ORDER = ["overview", "architecture", "usage", "ops", "", "security", "tree"];  // "" stands for extra pages
+const ORDER = ["overview", "concepts", "architecture", "usage", "ops", "conventions", "", "security", "tree"];  // "" stands for extra pages
 const isModule = (id: string) => id.startsWith("modules/");
 
 function docTitle(data: Show, id: string): string {
@@ -151,6 +116,13 @@ function drawRewrite(v: View, host: HTMLElement): void {
   host.innerHTML = host.dataset.html = html;
 }
 
+/** Computed when the pack is read, so it is never older than the documents. */
+function relatedDocs(v: View, related: Related[] = []): string {
+  if (!related.length) return "";
+  return `<h2>Related documents</h2><ul>${related.map((r) =>
+    `<li><a href="${esc(encodeURI(r.doc_id))}.md">${esc(docName(v.data, r.doc_id))}</a>: ${esc(r.why)}</li>`).join("")}</ul>`;
+}
+
 function documentsTab(v: View, panel: HTMLElement): void {
   const ids = docOrder(Object.keys(v.data.documents));
   const items = (some: string[]) => some.map((id) => `<li><button data-doc="${esc(id)}">
@@ -176,7 +148,7 @@ function documentsTab(v: View, panel: HTMLElement): void {
     if (!quiet) panel.querySelector("[data-error]")!.innerHTML = "";
     const doc = panel.querySelector<HTMLElement>("#doc")!;
     doc.setAttribute("aria-live", quiet ? "off" : "polite");  // a document loaded by the run is not read out
-    doc.innerHTML = d.body ? renderMarkdown(d.body, v.data.manifest.files) : missingDoc(v, id);
+    doc.innerHTML = d.body ? renderMarkdown(d.body, v.data.manifest.files) + relatedDocs(v, d.related) : missingDoc(v, id);
     doc.dataset.text = d.body ? "" : missingDoc(v, id);
     await renderMermaid(doc);
   };
@@ -260,7 +232,7 @@ export async function renderPack(main: HTMLElement, pack?: string): Promise<void
     main.innerHTML = `<div class="page-head"><h1>Pack</h1></div>${errorBox((e as Error).message)}`;
     return;
   }
-  const tabs = { docs: "Documents", tree: "Folder tree", findings: "Findings", eval: "Evaluation" };
+  const tabs = { docs: "Documents", tree: "Folder tree", findings: "Findings", people: "People", eval: "Evaluation" };
   main.innerHTML = `<div class="page-head"><div><h1>${esc(data.manifest.repo.name)}</h1>
     <p class="muted">Revision ${esc(String(data.manifest.revision.commit ?? "none").slice(0, 10))} · profile ${esc(data.manifest.profile)}</p>
     <div id="location"></div></div></div>
@@ -283,6 +255,7 @@ export async function renderPack(main: HTMLElement, pack?: string): Promise<void
     if (k === "docs") documentsTab(v, fresh);
     else if (k === "tree") { fresh.innerHTML = `<article class="doc">${renderMarkdown(v.data.documents.tree?.body ?? "", v.data.manifest.files)}</article>`; openLinks(v, fresh); renderMermaid(fresh); }
     else if (k === "findings") mountFindings(fresh, v.pack, v.data.findings, v.data.manifest.skipped_checks ?? []);
+    else if (k === "people") mountPeople(fresh, v.pack, v.data.manifest.files);
     else evalTab(v.data, fresh);
   };
   const tablist = main.querySelector<HTMLElement>(".tabs")!;

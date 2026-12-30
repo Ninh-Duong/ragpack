@@ -52,7 +52,7 @@ def test_write_doc_stores_anchors(sample_repo):
     assert len(anchor) == 16 and int(anchor, 16) >= 0
     assert meta["anchors"]["README.md"] is None
     assert _entry(pack)["anchors"] == meta["anchors"]
-    assert pk.load_manifest(pack)["pack_format_version"] == "1.6"
+    assert pk.load_manifest(pack)["pack_format_version"] == pk.PACK_FORMAT_VERSION
 
 
 def test_unrelated_edit_keeps_document_written(sample_repo):
@@ -123,7 +123,7 @@ def test_module_document_rule_kept(sample_repo):
     assert _entry(pack, module)["status"] == "stale"
 
 
-def test_rescan_with_anchors_reads_each_file_once(sample_repo, monkeypatch):
+def test_rescan_with_anchors_reads_a_changed_file_once_and_again_for_its_code(sample_repo, monkeypatch):
     import builtins
     import io
     _setup(sample_repo)
@@ -137,7 +137,10 @@ def test_rescan_with_anchors_reads_each_file_once(sample_repo, monkeypatch):
     monkeypatch.setattr(io, "open", counted_open)
     monkeypatch.setattr(builtins, "open", counted_open)
     pk.scan(sample_repo, "quick")
-    assert reads[(sample_repo / MAIN).resolve()] == 1
+    assert reads[(sample_repo / MAIN).resolve()] == 2
+    others = [n for path, n in reads.items() if path.is_relative_to(sample_repo) and path.name != "main.py"
+              and ".git" not in path.parts]  # the settings of git are not scanned
+    assert max(others) <= 1
 
 
 def test_find_range_prefers_nearest_match():

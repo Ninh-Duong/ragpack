@@ -1,7 +1,7 @@
 """Freshness per cited line range: anchors (short hashes of cited lines), re-anchoring and `ragpack check`.
 
-Hashes are computed from the secret-redacted text (the text `read_file` returns), so no value derived from a
-secret is stored. A whole-file citation has a `null` anchor and keeps file-level freshness.
+Hashes are computed from the secret-redacted text (what `read_file` returns, before personal data is masked), so
+no value derived from a secret is stored. A whole-file citation has a `null` anchor and keeps file-level freshness.
 """
 
 import hashlib
@@ -10,14 +10,10 @@ from pathlib import Path
 
 from ragpack import codemap
 from ragpack import pack as pk
+from ragpack.ingest import decode
 from ragpack.redact import former_kind, redact_text
 
 RANGE = re.compile(r"^(.+):(\d+)(?:-(\d+))?$")
-
-
-def decode(data: bytes) -> str:
-    """Text as the scan sees it: UTF-8 with replacement, line endings normalised to \\n."""
-    return data.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
 
 
 def redacted_lines(text: str, flagged=None) -> list[str]:
@@ -272,7 +268,8 @@ def _check_cite(cite: str, digest: str | None, repo: _Repo) -> tuple[str, str]:
 
 def _module_reasons(doc_id: str, cmap: dict, repo: _Repo) -> list[str]:
     names = {m["name"] for m in cmap.get("modules", []) if pk.module_doc_id(m["name"]) == doc_id}
-    files = [f["path"] for f in cmap.get("files", []) if codemap.module_of(f["path"]) in names]
+    known = codemap.module_names(cmap)
+    files = [f["path"] for f in cmap.get("files", []) if codemap.module_of(f["path"], known) in names]
     return [f"module file {p} changed or removed since the last scan" for p in files
             if (repo.get(p) or ("",))[0] != repo.manifest["files"].get(p)]
 

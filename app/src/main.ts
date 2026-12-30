@@ -1,10 +1,12 @@
 // Router: sidebar navigation, focus to the screen heading after each change, theme.
 import { getVersion } from "@tauri-apps/api/app";
 import { Check, checkError, checks, coreError, coreVersion, defaultWriter, recheck, watchHealth } from "./health";
+import { loadSources } from "./sources";
 import { errorBox, esc, icon, statusBadge } from "./ui";
 import { activeRun, openRun, shortTitle, watchRun } from "./writing";
 import { renderRepos } from "./screens/repos";
 import { renderScan } from "./screens/scan";
+import { renderChat } from "./screens/chat";
 import { renderPack } from "./screens/pack";
 import { renderAgents } from "./screens/agents";
 import { renderSettings, applyTheme } from "./screens/settings";
@@ -14,6 +16,7 @@ type Screen = (main: HTMLElement, arg?: string) => Promise<void> | void;
 const SCREENS: Record<string, { label: string; icon: string; render: Screen; nav: boolean }> = {
   repos: { label: "Repositories", icon: "repos", render: renderRepos, nav: true },
   scan: { label: "New scan", icon: "scan", render: renderScan, nav: true },
+  chat: { label: "Chat", icon: "chat", render: renderChat, nav: true },
   agents: { label: "AI Agents", icon: "agents", render: renderAgents, nav: true },
   settings: { label: "Settings", icon: "settings", render: renderSettings, nav: true },
   pack: { label: "Pack", icon: "repos", render: renderPack, nav: false },
@@ -143,6 +146,7 @@ function openApp(): void {
   start.remove();
   document.querySelector<HTMLElement>(".app")!.hidden = false;
   showBanner();
+  void loadSources();  // after the check of the agents, so that it does not slow the start
   navigate("repos");
 }
 

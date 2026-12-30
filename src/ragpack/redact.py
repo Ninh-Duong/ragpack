@@ -342,10 +342,29 @@ def redact_text(text: str, extra_lines: set[int] | None = None) -> tuple[str, li
     return "".join(out), hits
 
 
+# Only addresses and numbers written for people: git@host, name@1.2.3 and example.com are none.
+_EMAIL = re.compile(r"(?i)(?<![\w.+%-])(?!git@)[\w.+%-]{1,64}@(?!(?:[\w-]+\.)*(?:example|test|invalid|localhost)\b)"
+                    r"(?:[a-z0-9-]+\.)+[a-z]{2,24}(?![\w@-])")
+_PHONE = re.compile(r"(?<![\w.+/-])(?:\+\d{1,3}(?:[ .-]?\(?\d{1,4}\)?){2,5}|\(0\d{1,3}\) ?\d{3,4}[ .-]?\d{3,4}"
+                    r"|0\d{2,3}([ .-])\d{3}\1\d{3,4}|(?!0123456789)0[1-9]\d{7,8})(?![\w/-]|\.\d)")
+
+
+def mask_personal(text: str) -> str:
+    """E-mail addresses and phone numbers become <email> and <phone>; the rest of the line stays readable."""
+    text = _EMAIL.sub("<email>", text) if "@" in text else text
+    return _PHONE.sub(lambda m: "<phone>" if 9 <= sum(c.isdigit() for c in m[0]) <= 15 else m[0], text)
+
+
+def clean(text: str) -> str:
+    """Text that may leave ragpack: secrets redacted, personal data masked. Never for hashes of cited lines, which
+    must not change with these rules."""
+    return mask_personal(redact_text(text)[0])
+
+
 def redact_value(obj):
-    """Redact every string inside a JSON-like value, before it is serialised (escaping hides quotes)."""
+    """Clean every string inside a JSON-like value, before it is serialised (escaping hides quotes)."""
     if isinstance(obj, str):
-        return redact_text(obj)[0]
+        return clean(obj)
     if isinstance(obj, dict):
         return {k: redact_value(v) for k, v in obj.items()}
     if isinstance(obj, list | tuple):

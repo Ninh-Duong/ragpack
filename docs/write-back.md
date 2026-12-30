@@ -17,10 +17,14 @@ By default every path in the patch is under `ragpack/.ai-context/`; nothing is a
 |---|---|---|
 | `AGENTS.md` | Codex, Cursor, Copilot, Gemini CLI and other tools that read `AGENTS.md` | under 200 lines: summary, `ragpack.toml` focus and instructions, how to use the pack, document map with token counts, modules with links to their rules, security summary |
 | `CLAUDE.md` | Claude Code | `@AGENTS.md` (imports the guide) |
-| `SKILL.md` | Agent Skills (Claude Code, Claude apps) | frontmatter `name` (`<repo>-knowledge`) and `description`; how to use; references to every written document. The `.ai-context` folder is the skill: copy or link it into `.claude/skills/` to install it |
+| `SKILL.md` | Agent Skills (Claude Code, Claude apps) | frontmatter `name` (`<repo>-knowledge`) and `description`; how to use; the commands, conventions and what to avoid from the document `conventions`, when it is written; references to every written document. The `.ai-context` folder is the skill: copy or link it into `.claude/skills/` to install it |
 | `rules/<module>.md` | Cursor rules (`globs`) and Claude Code path rules (`paths`) | one per module: frontmatter scoped to `<module>/**`, the module summary, a link to its document. Copy into `.cursor/rules/` (as `.mdc`) or `.claude/rules/` |
 
-Not included: `vectors.npy` (binary; rebuild with `ragpack index`) and `repo_path.json` (machine-specific). When files from an earlier write-back exist, the patch contains only the differences. Every file passes secret redaction and local-path scrubbing.
+Not included: `vectors.npy` (binary; rebuild with `ragpack index`), `code.jsonl` (the repository has its code) and `repo_path.json` (machine-specific). When files from an earlier write-back exist, the patch contains only the differences. Every file passes secret redaction and local-path scrubbing.
+
+## A skill of its own
+
+`ragpack skill <pack> --out FOLDER` writes one `SKILL.md` that needs no other file: the summary of the repository, its commands, its conventions and what to avoid, with sources. Use a folder such as `.claude/skills/<repo>-knowledge`. The document `conventions` must be written first ([concepts.md](concepts.md#conventions)). A `SKILL.md` that is another skill is never replaced.
 
 ## Root pointer (opt-in)
 

@@ -1,6 +1,7 @@
 import json
 
 from conftest import FAKE_AWS_KEY
+from test_write_run import CONCEPTS
 
 from ragpack import index, llm, steering
 from ragpack import pack as pk
@@ -90,7 +91,7 @@ def test_own_model_prompt_has_steering(sample_repo, monkeypatch):
 
     def fake_complete(prompt, provider, model=None, **kw):
         prompts.append(prompt)
-        return "## Facts\n\nIt converts images [README.md:3-3]."
+        return CONCEPTS if 'Write the "concepts"' in prompt else "## Facts\n\nIt converts images [README.md:3-3]."
 
     monkeypatch.setattr(llm, "complete", fake_complete)
     results = llm.generate(pack, "ollama")

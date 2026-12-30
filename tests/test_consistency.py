@@ -88,7 +88,8 @@ def _pending_docs(repo, n=8):
         (repo / name / "a.py").write_text("X = 1\n", encoding="utf-8")
     pk.scan(repo, "quick")
     pack = pack_dir_for(repo)
-    ids = [d["id"] for d in pk.load_manifest(pack)["documents"] if d["status"] == "pending"]
+    ids = [d["id"] for d in pk.load_manifest(pack)["documents"] if d["status"] == "pending"
+           and d["id"] != "concepts"]  # its body is JSON
     assert len(ids) >= n
     return pack, ids[:n]
 
@@ -106,7 +107,7 @@ def test_parallel_write_doc_keeps_every_document(sample_repo):
         assert all(r["ok"] for r in results)
         status = {d["id"]: d["status"] for d in pk.load_manifest(pack)["documents"]}
         assert all(status[i] == "written" for i in ids), status
-    assert pk.load_manifest(pack)["pack_format_version"] == "1.6"
+    assert pk.load_manifest(pack)["pack_format_version"] == pk.PACK_FORMAT_VERSION
 
 
 def _module_doc_after(repo, change) -> str:

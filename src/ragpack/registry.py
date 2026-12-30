@@ -3,11 +3,10 @@
 import hashlib
 import os
 import re
-import subprocess
 from collections import Counter
 from pathlib import Path
 
-from ragpack import jsonio
+from ragpack import jsonio, programs
 from ragpack.pack import now
 from ragpack.paths import data_dir
 
@@ -52,7 +51,7 @@ def same_path(a: str | Path, b: str | Path) -> bool:
 
 def _git(repo: Path, *args: str) -> bytes | None:
     """Output of a read-only git command, which takes no lock in the repository; None when it fails."""
-    r = subprocess.run(["git", "--no-optional-locks", "-C", str(repo), *args], stdin=subprocess.DEVNULL, capture_output=True)
+    r = programs.git(repo, *args)
     return None if r.returncode else r.stdout
 
 

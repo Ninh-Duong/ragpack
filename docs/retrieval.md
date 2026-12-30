@@ -3,12 +3,22 @@
 `ragpack query <pack> "<question>"` and the MCP `query` tool return the top chunks with citations.
 
 - **Chunks**: each written document split at `##` headings, plus one chunk per scanned file (language, role, summary line, symbols).
-- **Keyword search**: BM25 over tokens that split camelCase and snake_case and strip common suffixes, so exact function and file names rank well.
+- **Keyword search**: BM25 over words of any language; camelCase and snake_case are split and common suffixes stripped, so exact function and file names rank well. A word with accents is also found without them.
 - **Vector search**: an INT8 copy of `BAAI/bge-small-en-v1.5` (ONNX, CPU) from `assets/models`, loaded offline. Vectors made by another model or copy are ignored until the next index build (`embedding_model` in the manifest). Without the model, search is keyword-only and the manifest lists `vector-search` as skipped.
 - **Fusion**: reciprocal rank fusion of the two rankings (k = 60).
 - **Freshness**: each hit carries `status`. A hit from a document that went stale on rescan (a cited file, or a file of its module, was changed, added or removed) is `stale`; everything else is `current`.
 
 - **Token budgets**: each hit carries `tokens`. `query --max-tokens N` (MCP `max_tokens`) keeps hits in rank order while their tokens sum to at most N; when the first hit alone is larger, it is cut to fit and marked `truncated: true`. MCP `read_file(..., max_tokens=N)` returns whole lines up to N tokens and ends with `... truncated at max_tokens=N: continue with start=<line>`. See [pack-format.md](pack-format.md#tokens) for how tokens are counted.
+
+## Search for the chat
+
+The chat searches wider than `query` (`search.py`):
+
+- **Code**: `code.jsonl` holds the redacted code, cut where a class, function, table, procedure or view starts, in chunks of about 400 tokens. Each begins with a line that names file, lines, module and objects. Code is found by keyword only: vectors for the code of a large repository take minutes.
+- **Several queries**: up to four at once. Every query ranks documents and file cards by keyword and vector, and code by keyword; reciprocal rank fusion joins all rankings. A result holds at most 3 chunks of one file.
+- **Neighbours**: up to 3 chunks of files that the first results import or are imported by.
+- **Freshness**: code of a file that changed since the scan is `stale`.
+- **Who uses what**: `related` lists where an object or a file is defined, what it uses and what uses it. A link that was a guess, or a file that only holds the word, has `certain: false`.
 
 ## Speed
 

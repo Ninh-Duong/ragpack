@@ -11,7 +11,7 @@ from ragpack.pack import repo_root
 from ragpack.redact import redact_text, scrub_paths
 
 PREFIX = "ragpack/.ai-context"
-LOCAL_ONLY = {"repo_path.json", "vectors.npy"}  # machine-specific or binary
+LOCAL_ONLY = {"repo_path.json", "vectors.npy", "code.jsonl"}  # machine-specific, binary, or in the repository
 
 
 def pack_files(pack: Path) -> dict[str, str]:
