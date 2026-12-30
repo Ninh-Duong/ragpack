@@ -22,12 +22,12 @@ import sys
 import tempfile
 import threading
 import time
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, ClassVar, NamedTuple
 
-from ragpack import settings
+from ragpack import programs, settings
 
 WINDOWS = sys.platform == "win32"
 IDLE_LIMIT = 120.0  # seconds without any event from the agent
@@ -180,20 +180,8 @@ def _install_folders() -> list[Path]:
     return [*folders, home / ".npm-global/bin", Path("/usr/local/bin"), Path("/opt/homebrew/bin")]
 
 
-def _find(names: Iterable[str], folders: list[Path]) -> list[str]:
-    """Start of the command line of a program: from the PATH, then from these folders; empty when it is not there.
-
-    Not shutil.which: on Windows that looks in the current folder first, which can be the scanned repository."""
-    on_path = [Path(p) for p in os.environ.get("PATH", "").split(os.pathsep) if os.path.isabs(p)]
-    for name in names:
-        for folder in [*on_path, *folders]:
-            if (folder / name).is_file() and os.access(folder / name, os.X_OK):
-                return [str(folder / name)]
-    return []
-
-
 def _command() -> list[str]:
-    return _find(("claude.exe", "claude.cmd") if WINDOWS else ("claude",), _install_folders())
+    return programs.find(("claude.exe", "claude.cmd") if WINDOWS else ("claude",), _install_folders())
 
 
 def _capture(*args: str, profile: str = "") -> tuple[int, str, str]:

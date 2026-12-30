@@ -14,7 +14,6 @@ for them, and that the hosts report a reached limit as 429 (GitHub also as 403 w
 
 import json
 import re
-import subprocess
 import time
 import urllib.error
 import urllib.request
@@ -22,6 +21,8 @@ from collections.abc import Iterator
 from http.client import HTTPException
 from pathlib import Path
 from urllib.parse import quote, urlsplit
+
+from ragpack import programs
 
 API = {"github": "https://api.github.com", "bitbucket": "https://api.bitbucket.org/2.0"}
 NAMES = {"github": "GitHub", "bitbucket": "Bitbucket"}
@@ -44,9 +45,8 @@ class ReviewError(RuntimeError):
 
 def host(repo: Path) -> dict | None:
     """Where `origin` points, or None when that is not GitHub or Bitbucket Cloud. Credentials in it are dropped."""
-    r = subprocess.run(["git", "-C", str(repo), "remote", "get-url", "origin"], capture_output=True, text=True,
-                       encoding="utf-8", errors="replace")
-    return _parse(r.stdout.strip()) if r.returncode == 0 else None
+    r = programs.git(repo, "remote", "get-url", "origin")
+    return _parse(r.stdout.decode("utf-8", "replace").strip()) if r.returncode == 0 else None
 
 
 def _parse(url: str) -> dict | None:

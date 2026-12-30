@@ -39,6 +39,16 @@ A finding is a suspicion to check, not proof.
 
 A pack never carries absolute paths of your machine. The manifest stores a hash of the repository location; scanner error messages, finding messages and documents written by an agent have the repository root replaced by `./` and any other absolute path by `<local-path>` (also Windows paths as WSL and Git Bash write them, and user names with a space); write-back applies the same filter to every file as a last guard. Only `repo_path.json`, which stays on your machine and is never written back, knows where the repository is.
 
+## Repositories you do not trust
+
+A repository can be prepared to attack whoever opens it, above all when it comes as a folder with its own `.git`, for example in a ZIP file. ragpack only reads it:
+
+- Git runs without the commands a repository can name in its settings: file monitor, hooks and filters. Filters from your own Git settings, such as Git LFS, still work. Changes inside a submodule are not looked at.
+- Git, the scanners, the agents and VS Code are taken from absolute folders of `PATH` (scanners from `assets/bin` first), never from the current folder.
+- A cited file opens in VS Code, without a shell. Without VS Code its folder opens, because the default program of a script would run it.
+
+This covers ragpack itself. Other programs, such as VS Code or Git in your terminal, follow their own rules.
+
 ## Scanners
 
 | Check | Tool | Finds | Offline data |

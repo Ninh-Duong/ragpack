@@ -21,7 +21,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from ragpack import health, settings, usage, writers
+from ragpack import health, programs, settings, usage, writers
 from ragpack.writers import Answer, Choice, SessionLost, WriterFailed, WriterStopped
 
 SERVER = "ragpack-chat"  # not "ragpack": the user can have a server with that name
@@ -193,8 +193,8 @@ def _agy() -> list[str]:
     home = Path.home()
     if writers.WINDOWS:
         local = os.environ.get("LOCALAPPDATA")
-        return writers._find(("agy.exe",), [Path(local) / "agy/bin"] if local else [])
-    return writers._find(("agy",), [home / ".local/bin", Path("/usr/local/bin"), Path("/opt/homebrew/bin")])
+        return programs.find(("agy.exe",), [Path(local) / "agy/bin"] if local else [])
+    return programs.find(("agy",), [home / ".local/bin", Path("/usr/local/bin"), Path("/opt/homebrew/bin")])
 
 
 def _capture_agy(*args: str) -> tuple[int, str, str]:
@@ -378,7 +378,7 @@ def _codex() -> list[str]:
     folders = [Path.home() / ".local/bin", Path("/usr/local/bin"), Path("/opt/homebrew/bin")]
     if writers.WINDOWS:
         folders = [Path(os.environ[var]) / sub for var, sub in (("APPDATA", "npm"),) if os.environ.get(var)]
-    return writers._find(("codex.exe", "codex.cmd") if writers.WINDOWS else ("codex",), folders)
+    return programs.find(("codex.exe", "codex.cmd") if writers.WINDOWS else ("codex",), folders)
 
 
 class _Codex(writers.Session):

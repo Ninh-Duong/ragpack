@@ -1,7 +1,7 @@
 # Research: Pack quality benchmark
 
 ## R1. Baseline
-- Master at `96feb21`: `uv run ruff check` clean; `uv run pytest -q` → 125 passed.
+- Master at the start of this feature: `uv run ruff check` clean; `uv run pytest -q` → 125 passed.
 
 ## R2. Samples: committed files, copied into temporary git repositories
 - **Decision**: three original samples as plain files under `bench/repos/` (`tally` Python CLI, `shortlink` TypeScript HTTP service, `ratelimit` Go library with a command), 20 files in total; each run copies them and commits with a fixed identity and date.

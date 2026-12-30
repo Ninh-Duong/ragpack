@@ -138,7 +138,9 @@ def test_rescan_with_anchors_reads_a_changed_file_once_and_again_for_its_code(sa
     monkeypatch.setattr(builtins, "open", counted_open)
     pk.scan(sample_repo, "quick")
     assert reads[(sample_repo / MAIN).resolve()] == 2
-    assert max(n for path, n in reads.items() if path.is_relative_to(sample_repo) and path.name != "main.py") <= 1
+    others = [n for path, n in reads.items() if path.is_relative_to(sample_repo) and path.name != "main.py"
+              and ".git" not in path.parts]  # the settings of git are not scanned
+    assert max(others) <= 1
 
 
 def test_find_range_prefers_nearest_match():

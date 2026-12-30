@@ -195,7 +195,7 @@ def test_impact_cli_and_mcp(sample_repo, python_parser, capsys):
 
 def test_impact_reports_a_missing_git(sample_repo, monkeypatch):
     pack = _impact_repo(sample_repo)
-    monkeypatch.setattr(imp.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 128, "", "fatal: x"))
+    monkeypatch.setattr(imp.programs.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 128, b"", b"fatal: x"))
     with pytest.raises(ValueError, match="git diff failed: fatal: x"):
         imp.impact(pack)
 

@@ -436,9 +436,7 @@ def cmd_show(args):
 
 
 def cmd_open_citation(args):
-    import shutil
-    import subprocess
-
+    from ragpack import programs
     from ragpack.pack import load_manifest, repo_root
     from ragpack.paths import resolve_pack
     from ragpack.storage import open_path
@@ -447,12 +445,13 @@ def cmd_open_citation(args):
     if path not in load_manifest(pack)["files"]:
         raise ValueError(f"{path} is not a scanned file of this pack")
     target = repo_root(pack) / path
-    line = lines.split("-")[0] or "1"
-    if shutil.which("code"):
-        subprocess.run([shutil.which("code"), "-g", f"{target}:{line}"], check=False)
+    line = int(lines.split("-")[0] or "1")
+    if editor := programs.vscode():
+        programs.start([editor, "-g", f"{target}:{line}"])
     else:
+        target = target.parent  # the default program of a script would run it
         open_path(target)
-    _print(args, {"opened": str(target), "line": int(line)}, f"Opened {target}:{line}")
+    _print(args, {"opened": str(target), "line": line}, f"Opened {target}" + (f":{line}" if editor else ""))
 
 
 def cmd_open_link(args):

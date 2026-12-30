@@ -3,9 +3,9 @@
 import fnmatch
 import hashlib
 import os
-import subprocess
 from pathlib import Path
 
+from ragpack import programs
 from ragpack.progress import Progress
 
 SECRET_FILES = [".env", ".env.*", "*.pem", "*.key", "*.pfx", "*.p12", "id_rsa*", "id_ed25519*",
@@ -24,11 +24,10 @@ def decode(data: bytes) -> str:
 
 
 def git(repo: Path, *args: str) -> str:
-    r = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True,
-                       encoding="utf-8", errors="replace")
+    r = programs.git(repo, *args)
     if r.returncode:
-        raise ValueError(f"{repo} is not a git repository: {r.stderr.strip()}")
-    return r.stdout
+        raise ValueError(f"{repo} is not a git repository: {r.stderr.decode('utf-8', 'replace').strip()}")
+    return r.stdout.decode("utf-8", "replace").replace("\r\n", "\n")
 
 
 def revision(repo: Path) -> dict:
@@ -37,8 +36,7 @@ def revision(repo: Path) -> dict:
 
 
 def _has_commits(repo: Path) -> bool:
-    return subprocess.run(["git", "-C", str(repo), "rev-parse", "--verify", "HEAD"],
-                          capture_output=True).returncode == 0
+    return programs.git(repo, "rev-parse", "--verify", "HEAD").returncode == 0
 
 
 def is_secret_file(path: str) -> bool:

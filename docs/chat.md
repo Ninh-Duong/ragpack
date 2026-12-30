@@ -27,7 +27,7 @@ Codex is not offered yet. A source that is not ready is grey and says why. Solve
 
 | You see | It means |
 |---|---|
-| `[src/auth.py:12-40]` | The source of the claim. Click it to open the file at that line. |
+| `[src/auth.py:12-40]` | The source of the claim. Click it to open the file at that line in VS Code; without VS Code its folder opens. |
 | Not confirmed by the source | ragpack checked the claim against its source and did not find it there, also after one correction. Check it yourself. |
 | Not in this repository | No answer was found. The searches are listed. |
 

@@ -65,6 +65,7 @@ flowchart TD
 | `tokens.py` | token counts (bundled tokenizer or estimate) and `max_tokens` budgets |
 | `llm.py` | write runs: context, retries, events, own model (Claude SDK, Ollama HTTP) |
 | `progress.py` | turns finished work into a percentage and progress events |
+| `programs.py` | finds other programs and runs Git, safe for repositories you do not trust ([security.md](security.md)) |
 | `writers.py` | who can write; runs Claude Code without tools in a process tree that ends with ragpack |
 | `usage.py` | models and remaining usage of an agent, without a model request |
 | `health.py` | check of the agents at the app start, with a cleaned log |

@@ -47,8 +47,10 @@ def isolated_home(tmp_path: Path, monkeypatch) -> Path:
     home = tmp_path / "ragpack-home"
     monkeypatch.setenv("RAGPACK_HOME", str(home))
     monkeypatch.setenv("RAGPACK_ASSETS", str(tmp_path / "no-assets"))
-    import ragpack.security
-    monkeypatch.setattr(ragpack.security.shutil, "which", lambda name: None)  # no real scanners
+    from ragpack import programs
+    # No real scanners.
+    find, scanners = programs.find, {"gitleaks", "osv-scanner", "semgrep"}
+    monkeypatch.setattr(programs, "find", lambda names, folders=(): [] if scanners & set(names) else find(names, folders))
     return home
 
 

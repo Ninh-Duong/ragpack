@@ -11,14 +11,13 @@ import json
 import os
 import re
 import secrets
-import subprocess
 import time
 import unicodedata
 from collections import Counter
 from collections.abc import Callable, Collection
 from pathlib import Path
 
-from ragpack import codemap, ingest, jsonio, storage
+from ragpack import codemap, ingest, jsonio, programs, storage
 from ragpack.pack import CITATION, check_citations, load_json, now, repo_root
 from ragpack.paths import beside_pack
 from ragpack.redact import mask_personal, redact_text, scrub_paths
@@ -55,7 +54,7 @@ DIFF_PATH = re.compile(r'(?m)^(?:\+\+\+ "?b/|--- "?a/)([^\t\n"]+)')
 
 def _git(repo: Path, *args: str) -> str:
     """Output of git; "" when it fails. The history is read as it is here: git must not fetch missing objects."""
-    r = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, env={**os.environ, "GIT_NO_LAZY_FETCH": "1"})
+    r = programs.git(repo, *args)
     return r.stdout.decode("utf-8", "replace") if r.returncode == 0 else ""
 
 
